@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { skipToken } from '@reduxjs/toolkit/query';
 import { useCreateOnlineBookingMutation, useGetAvailabilityQuery } from '../../store/publicApi';
@@ -27,6 +27,17 @@ export default function FrontOffice() {
   const [selected, setSelected] = useState<OfferRoom | null>(null);
 
   const availability = useGetAvailabilityQuery(searched ?? skipToken);
+  // `data` keeps the last *successful* search after a failed one, so it would show rooms priced
+  // for other dates. `currentData` is only ever the answer to the dates searched right now.
+  const offers = availability.currentData;
+  const formRef = useRef<HTMLDivElement>(null);
+
+  // The form sits below the whole room list; bring it into view so a click visibly does something.
+  useEffect(() => {
+    if (!selected) return;
+    formRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    formRef.current?.querySelector('input')?.focus({ preventScroll: true });
+  }, [selected]);
   const [createBooking, booking] = useCreateOnlineBookingMutation();
 
   function handleSearch(event: FormEvent) {
@@ -102,17 +113,19 @@ export default function FrontOffice() {
         </p>
       )}
       {searched && availability.isFetching && <p className="text-slate-600">Checking availability…</p>}
-      {searched && availability.data && (
-        <AvailableRooms rooms={availability.data.rooms} nights={availability.data.nights} onSelect={setSelected} />
+      {searched && offers && (
+        <AvailableRooms rooms={offers.rooms} nights={offers.nights} onSelect={setSelected} />
       )}
 
-      {selected && (
-        <GuestBookingForm
-          room={selected}
-          onSubmit={handleBook}
-          submitting={booking.isLoading}
-          serverError={booking.error ? errorMessage(booking.error) : null}
-        />
+      {selected && searched && offers && (
+        <div ref={formRef}>
+          <GuestBookingForm
+            room={selected}
+            onSubmit={handleBook}
+            submitting={booking.isLoading}
+            serverError={booking.error ? errorMessage(booking.error) : null}
+          />
+        </div>
       )}
     </main>
   );
