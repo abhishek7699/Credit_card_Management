@@ -104,6 +104,24 @@ test('shows the server rule message when the stay is too long', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('A stay can be at most 14 nights (requested 20)');
 });
 
+test('clears the old rooms when a later search fails, so a stale room cannot be booked', async () => {
+  server.use(availabilityWith([ROOM_101]));
+  renderFrontOffice();
+  setDates('2030-01-10', '2030-01-12');
+  await userEvent.click(screen.getByRole('button', { name: 'Search rooms' }));
+  expect(await screen.findByRole('button', { name: 'Book room 101' })).toBeInTheDocument();
+
+  server.use(
+    http.get('*/api/v1/public/availability', () =>
+      HttpResponse.json({ error: 'a stay can be at most 14 nights (requested 20)' }, { status: 400 })),
+  );
+  setDates('2030-01-10', '2030-01-30');
+  await userEvent.click(screen.getByRole('button', { name: 'Search rooms' }));
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('A stay can be at most 14 nights');
+  expect(screen.queryByRole('button', { name: 'Book room 101' })).not.toBeInTheDocument();
+});
+
 test('says so when no room is free for the dates', async () => {
   server.use(availabilityWith([]));
   renderFrontOffice();
