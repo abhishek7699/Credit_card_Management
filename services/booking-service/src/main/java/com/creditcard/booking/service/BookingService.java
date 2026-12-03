@@ -17,6 +17,7 @@ import com.creditcard.booking.exception.CardRequiredException;
 import com.creditcard.booking.exception.InvalidBookingStateException;
 import com.creditcard.booking.exception.InvalidDateRangeException;
 import com.creditcard.booking.exception.RoomNotFoundException;
+import com.creditcard.booking.exception.RoomNotBookableException;
 import com.creditcard.booking.exception.RoomUnavailableException;
 import com.creditcard.booking.grpc.IdempotencyKeyClientInterceptor;
 import com.creditcard.booking.kafka.event.TransactionStatusEvent;
@@ -39,6 +40,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.EnumSet;
@@ -152,6 +154,10 @@ public class BookingService {
         }
         Room room = roomRepository.findById(request.roomId())
                 .orElseThrow(() -> new RoomNotFoundException(request.roomId()));
+        String notBookable = RoomBookingRules.reasonNotBookable(room, request.checkIn(), LocalDate.now());
+        if (notBookable != null) {
+            throw new RoomNotBookableException(notBookable);
+        }
 
         long nights = ChronoUnit.DAYS.between(request.checkIn(), request.checkOut());
         BigDecimal roomChargeAmount = room.getNightlyRate().multiply(BigDecimal.valueOf(nights));

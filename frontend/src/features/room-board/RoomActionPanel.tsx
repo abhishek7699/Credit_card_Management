@@ -83,26 +83,40 @@ function ArrivingRoomPanel({ bookingId }: { bookingId: string }) {
 }
 
 function renderAction(room: RoomBoardEntry, role: StaffRole) {
+  // Front desk books, checks in and checks out; housekeeping changes status; admin does both.
+  // This only decides what to show: the gateway enforces the same split (PATCH status needs
+  // HOUSEKEEPING or ADMIN).
+  const canFrontDesk = role === 'FRONT_DESK' || role === 'ADMIN';
+  const canChangeStatus = role === 'HOUSEKEEPING' || role === 'ADMIN';
+
   // An OCCUPIED room takes priority over everything else: check-in can't
   // actually succeed against it yet (the backend requires VACANT_CLEAN),
   // regardless of whether a different guest's booking also happens to be
   // arriving later today (same-day turnover) — check-out is the action that
   // applies right now.
-  if (room.currentBookingId && role === 'FRONT_DESK') {
+  if (room.currentBookingId && canFrontDesk) {
     return <OccupiedRoomPanel bookingId={room.currentBookingId} guestName={room.guestName} />;
   }
   // A room awaiting arrival takes priority over "book a new reservation" even
   // if it's still VACANT_CLEAN (which it is, until check-in happens).
-  if (room.arrivingBookingId && role === 'FRONT_DESK') {
+  if (room.arrivingBookingId && canFrontDesk) {
     return <ArrivingRoomPanel bookingId={room.arrivingBookingId} />;
   }
-  if (room.status === 'VACANT_CLEAN' && role === 'FRONT_DESK') {
-    return <BookingForm roomId={room.roomId} />;
+  const statusChange =
+    canChangeStatus && room.status !== 'OCCUPIED' ? (
+      <StatusChangeAction key={room.status} roomId={room.roomId} status={room.status} />
+    ) : null;
+  if (room.status === 'VACANT_CLEAN' && canFrontDesk) {
+    return (
+      <>
+        <BookingForm roomId={room.roomId} />
+        {statusChange}
+      </>
+    );
   }
-  // DIRTY/MAINTENANCE status changes are offered to either role (FR-018) —
-  // unlike booking/check-in/check-out above, which stay front-desk only.
-  if (room.status === 'DIRTY' || room.status === 'MAINTENANCE') {
-    return <StatusChangeAction roomId={room.roomId} status={room.status} />;
+  if (statusChange) return statusChange;
+  if (role === 'FRONT_DESK' && room.status !== 'OCCUPIED') {
+    return <p className={stateText}>Only housekeeping can change a room&apos;s status.</p>;
   }
   return <p className={stateText}>Nothing to do for this room right now.</p>;
 }

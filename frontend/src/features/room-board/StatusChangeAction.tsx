@@ -3,11 +3,9 @@ import { useUpdateRoomStatusMutation } from './roomStatusApi';
 import { alertError, alertSuccess, btnSecondary } from '../../components/ui';
 import type { RoomStatus } from '../../types/staff';
 
-/** Only DIRTY and MAINTENANCE — the two statuses this component is ever actually
- *  invoked with (RoomActionPanel guards the rest); narrowed to match real usage
- *  rather than accepting RoomStatus and defensively guarding against VACANT_CLEAN/
- *  OCCUPIED cases that can't reach here. */
-type ChangeableStatus = 'DIRTY' | 'MAINTENANCE';
+/** The statuses housekeeping/admin can change a room out of. OCCUPIED is never
+ *  changed here: it is left only by check-out. */
+type ChangeableStatus = 'VACANT_CLEAN' | 'DIRTY' | 'MAINTENANCE';
 
 interface StatusChangeActionProps {
   roomId: string;
@@ -20,11 +18,18 @@ interface StatusChangeActionProps {
  *  new reservation (Story 2), not a status change, even though the backend itself
  *  also allows VACANT_CLEAN→MAINTENANCE. */
 const TARGETS: Record<ChangeableStatus, { label: string; target: RoomStatus }[]> = {
+  VACANT_CLEAN: [
+    { label: 'Mark Dirty', target: 'DIRTY' },
+    { label: 'Mark Maintenance', target: 'MAINTENANCE' },
+  ],
   DIRTY: [
     { label: 'Mark Clean', target: 'VACANT_CLEAN' },
     { label: 'Mark Maintenance', target: 'MAINTENANCE' },
   ],
-  MAINTENANCE: [{ label: 'Mark Clean', target: 'VACANT_CLEAN' }],
+  MAINTENANCE: [
+    { label: 'Mark Clean', target: 'VACANT_CLEAN' },
+    { label: 'Mark Dirty', target: 'DIRTY' },
+  ],
 };
 
 export function StatusChangeAction({ roomId, status }: StatusChangeActionProps) {

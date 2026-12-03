@@ -77,6 +77,12 @@ public class GlobalExceptionHandler {
         return Map.of("error", ex.getMessage());
     }
 
+    @ExceptionHandler(RoomNotBookableException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public Map<String, String> handleRoomNotBookable(RoomNotBookableException ex) {
+        return Map.of("error", ex.getMessage());
+    }
+
     @ExceptionHandler(InvalidBookingStateException.class)
     @ResponseStatus(HttpStatus.CONFLICT)
     public Map<String, String> handleInvalidBookingState(InvalidBookingStateException ex) {

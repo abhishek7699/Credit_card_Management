@@ -1,6 +1,7 @@
 package com.creditcard.booking.service;
 
 import com.creditcard.booking.domain.Room;
+import com.creditcard.booking.domain.RoomStatus;
 import com.creditcard.booking.exception.InvalidDateRangeException;
 import com.creditcard.booking.repository.RoomRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,7 +35,7 @@ class RoomAvailabilityServiceTest {
         LocalDate checkIn = LocalDate.of(2026, 11, 1);
         LocalDate checkOut = LocalDate.of(2026, 11, 3);
         Room room = new Room();
-        when(roomRepository.findAvailable(checkIn, checkOut)).thenReturn(List.of(room));
+        when(roomRepository.findWithoutBookingsBetween(checkIn, checkOut)).thenReturn(List.of(room));
 
         List<Room> result = service.findAvailable(checkIn, checkOut);
 
@@ -56,5 +57,35 @@ class RoomAvailabilityServiceTest {
 
         assertThatThrownBy(() -> service.findAvailable(checkIn, checkOut))
                 .isInstanceOf(InvalidDateRangeException.class);
+    }
+
+    private static Room room(String number, RoomStatus status) {
+        Room room = new Room();
+        room.setRoomNumber(number);
+        room.setStatus(status);
+        return room;
+    }
+
+    @Test
+    void checkInToday_onlyVacantCleanRoomsAreOffered() {
+        LocalDate today = LocalDate.now();
+        LocalDate checkOut = today.plusDays(2);
+        Room clean = room("101", RoomStatus.VACANT_CLEAN);
+        when(roomRepository.findWithoutBookingsBetween(today, checkOut)).thenReturn(List.of(
+                clean, room("102", RoomStatus.DIRTY), room("103", RoomStatus.MAINTENANCE), room("104", RoomStatus.OCCUPIED)));
+
+        assertThat(service.findAvailable(today, checkOut)).containsExactly(clean);
+    }
+
+    @Test
+    void futureCheckIn_dirtyRoomsAreOffered_maintenanceRoomsAreNot() {
+        LocalDate checkIn = LocalDate.now().plusDays(3);
+        LocalDate checkOut = checkIn.plusDays(2);
+        Room clean = room("101", RoomStatus.VACANT_CLEAN);
+        Room dirty = room("102", RoomStatus.DIRTY);
+        when(roomRepository.findWithoutBookingsBetween(checkIn, checkOut)).thenReturn(List.of(
+                clean, dirty, room("103", RoomStatus.MAINTENANCE)));
+
+        assertThat(service.findAvailable(checkIn, checkOut)).containsExactly(clean, dirty);
     }
 }

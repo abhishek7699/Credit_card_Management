@@ -8,6 +8,7 @@ import type { StaffRole } from '../../types/staff';
 const ROLES: { value: StaffRole; label: string }[] = [
   { value: 'FRONT_DESK', label: 'Front Desk' },
   { value: 'HOUSEKEEPING', label: 'Housekeeping' },
+  { value: 'ADMIN', label: 'Admin' },
 ];
 
 export function LoginScreen() {

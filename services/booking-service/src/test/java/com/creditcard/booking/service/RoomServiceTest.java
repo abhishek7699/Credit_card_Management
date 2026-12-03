@@ -325,6 +325,28 @@ class RoomServiceTest {
     }
 
     @Test
+    void updateStatus_vacantCleanToDirty_allowed() {
+        UUID roomId = UUID.randomUUID();
+        Room room = room(roomId, "101", 1, 1, RoomStatus.VACANT_CLEAN);
+        Room updated = room(roomId, "101", 1, 1, RoomStatus.DIRTY);
+        when(roomRepository.findById(roomId)).thenReturn(Optional.of(room)).thenReturn(Optional.of(updated));
+        when(roomRepository.updateStatusIfCurrent(roomId, RoomStatus.DIRTY, RoomStatus.VACANT_CLEAN)).thenReturn(1);
+
+        assertThat(service.updateStatus(roomId, RoomStatus.DIRTY).getStatus()).isEqualTo(RoomStatus.DIRTY);
+    }
+
+    @Test
+    void updateStatus_maintenanceToDirty_allowed() {
+        UUID roomId = UUID.randomUUID();
+        Room room = room(roomId, "101", 1, 1, RoomStatus.MAINTENANCE);
+        Room updated = room(roomId, "101", 1, 1, RoomStatus.DIRTY);
+        when(roomRepository.findById(roomId)).thenReturn(Optional.of(room)).thenReturn(Optional.of(updated));
+        when(roomRepository.updateStatusIfCurrent(roomId, RoomStatus.DIRTY, RoomStatus.MAINTENANCE)).thenReturn(1);
+
+        assertThat(service.updateStatus(roomId, RoomStatus.DIRTY).getStatus()).isEqualTo(RoomStatus.DIRTY);
+    }
+
+    @Test
     void updateStatus_maintenanceToVacantClean_allowed() {
         UUID roomId = UUID.randomUUID();
         Room room = room(roomId, "101", 1, 1, RoomStatus.MAINTENANCE);
@@ -335,18 +357,6 @@ class RoomServiceTest {
         Room result = service.updateStatus(roomId, RoomStatus.VACANT_CLEAN);
 
         assertThat(result.getStatus()).isEqualTo(RoomStatus.VACANT_CLEAN);
-    }
-
-    @Test
-    void updateStatus_vacantCleanToDirty_rejected_noUpdateAttempted() {
-        UUID roomId = UUID.randomUUID();
-        Room room = room(roomId, "101", 1, 1, RoomStatus.VACANT_CLEAN);
-        when(roomRepository.findById(roomId)).thenReturn(Optional.of(room));
-
-        assertThatThrownBy(() -> service.updateStatus(roomId, RoomStatus.DIRTY))
-                .isInstanceOf(InvalidRoomStatusTransitionException.class);
-
-        verify(roomRepository, never()).updateStatusIfCurrent(any(), any(), any());
     }
 
     @Test

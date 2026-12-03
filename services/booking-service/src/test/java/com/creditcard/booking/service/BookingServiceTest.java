@@ -4,6 +4,7 @@ import com.creditcard.booking.controller.dto.BookingRequest;
 import com.creditcard.booking.controller.dto.CardDetails;
 import com.creditcard.booking.controller.dto.ChargeRequest;
 import com.creditcard.booking.domain.Booking;
+import com.creditcard.booking.exception.RoomNotBookableException;
 import com.creditcard.booking.domain.BookingSource;
 import com.creditcard.booking.domain.BookingStatus;
 import com.creditcard.booking.domain.Charge;
@@ -140,6 +141,70 @@ class BookingServiceTest {
 
         assertThatThrownBy(() -> service.createConfirmedBooking(request))
                 .isInstanceOf(RoomNotFoundException.class);
+    }
+
+    @Test
+    void createConfirmedBooking_checkInTodayInDirtyRoom_isRefusedAndNothingIsSaved() {
+        UUID roomId = UUID.randomUUID();
+        Room room = room(roomId);
+        room.setStatus(RoomStatus.DIRTY);
+        when(roomRepository.findById(roomId)).thenReturn(Optional.of(room));
+        LocalDate today = LocalDate.now();
+
+        assertThatThrownBy(() -> service.createConfirmedBooking(minimalRequest(roomId, today, today.plusDays(1))))
+                .isInstanceOf(RoomNotBookableException.class)
+                .hasMessageContaining("not ready for a check-in today");
+        verify(bookingRepository, never()).save(any());
+    }
+
+    @Test
+    void createConfirmedBooking_checkInTodayInOccupiedRoom_isRefused() {
+        UUID roomId = UUID.randomUUID();
+        Room room = room(roomId);
+        room.setStatus(RoomStatus.OCCUPIED);
+        when(roomRepository.findById(roomId)).thenReturn(Optional.of(room));
+        LocalDate today = LocalDate.now();
+
+        assertThatThrownBy(() -> service.createConfirmedBooking(minimalRequest(roomId, today, today.plusDays(1))))
+                .isInstanceOf(RoomNotBookableException.class);
+    }
+
+    @Test
+    void createConfirmedBooking_futureCheckInInMaintenanceRoom_isRefused() {
+        UUID roomId = UUID.randomUUID();
+        Room room = room(roomId);
+        room.setStatus(RoomStatus.MAINTENANCE);
+        when(roomRepository.findById(roomId)).thenReturn(Optional.of(room));
+        LocalDate checkIn = LocalDate.now().plusDays(5);
+
+        assertThatThrownBy(() -> service.createConfirmedBooking(minimalRequest(roomId, checkIn, checkIn.plusDays(1))))
+                .isInstanceOf(RoomNotBookableException.class)
+                .hasMessageContaining("under maintenance");
+    }
+
+    @Test
+    void createConfirmedBooking_futureCheckInInDirtyRoom_isAllowed() {
+        UUID roomId = UUID.randomUUID();
+        Room room = room(roomId);
+        room.setStatus(RoomStatus.DIRTY);
+        when(roomRepository.findById(roomId)).thenReturn(Optional.of(room));
+        when(bookingRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        LocalDate checkIn = LocalDate.now().plusDays(5);
+
+        Booking result = service.createConfirmedBooking(minimalRequest(roomId, checkIn, checkIn.plusDays(1)));
+
+        assertThat(result.getStatus()).isEqualTo(BookingStatus.CONFIRMED);
+    }
+
+    @Test
+    void createConfirmedBooking_checkInTodayInVacantCleanRoom_isAllowed() {
+        UUID roomId = UUID.randomUUID();
+        when(roomRepository.findById(roomId)).thenReturn(Optional.of(room(roomId)));
+        when(bookingRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        LocalDate today = LocalDate.now();
+
+        assertThat(service.createConfirmedBooking(minimalRequest(roomId, today, today.plusDays(1))).getStatus())
+                .isEqualTo(BookingStatus.CONFIRMED);
     }
 
     @Test

@@ -9,6 +9,7 @@ import com.creditcard.booking.exception.BookingNotFoundException;
 import com.creditcard.booking.exception.CardRequiredException;
 import com.creditcard.booking.exception.InvalidBookingStateException;
 import com.creditcard.booking.exception.RoomNotFoundException;
+import com.creditcard.booking.exception.RoomNotBookableException;
 import com.creditcard.booking.exception.RoomUnavailableException;
 import com.creditcard.booking.service.BookingService;
 import org.junit.jupiter.api.Test;
@@ -144,6 +145,19 @@ class BookingControllerTest {
                         .content(bookingRequestJson(roomId)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").exists());
+    }
+
+    @Test
+    void roomNotBookable_returns409WithTheReason() throws Exception {
+        UUID roomId = UUID.randomUUID();
+        when(bookingService.createConfirmedBooking(any(), any())).thenThrow(
+                new RoomNotBookableException("Room 101 is under maintenance and cannot be booked"));
+
+        mockMvc.perform(post("/api/v1/bookings")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(bookingRequestJson(roomId)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("Room 101 is under maintenance and cannot be booked"));
     }
 
     @Test

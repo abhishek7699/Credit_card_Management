@@ -49,7 +49,7 @@ function booking(overrides: Partial<Booking> = {}): Booking {
   };
 }
 
-function renderPanel(room: RoomBoardEntry, role: 'FRONT_DESK' | 'HOUSEKEEPING', onClose = vi.fn()) {
+function renderPanel(room: RoomBoardEntry, role: 'FRONT_DESK' | 'HOUSEKEEPING' | 'ADMIN', onClose = vi.fn()) {
   return render(
     <Provider store={store}>
       <RoomActionPanel room={room} role={role} onClose={onClose} />
@@ -81,13 +81,13 @@ test('a vacant room with no arriving booking offers the booking form for Front D
   expect(screen.getByLabelText(/guest name/i)).toBeInTheDocument();
 });
 
-test('a room with an arriving-today booking offers nothing for Housekeeping', () => {
+test('a room with an arriving-today booking offers no check-in for Housekeeping, only status changes', () => {
   renderPanel(
     entry({ status: 'VACANT_CLEAN', arrivingBookingId: 'b-arriving', arrivingGuestName: 'John Smith' }),
     'HOUSEKEEPING',
   );
   expect(screen.queryByText(/arriving today/i)).not.toBeInTheDocument();
-  expect(screen.getByText(/nothing to do for this room/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /mark dirty/i })).toBeInTheDocument();
 });
 
 test('an OCCUPIED room offers check-out for Front Desk, once the booking detail loads', async () => {
@@ -164,9 +164,24 @@ test('an OCCUPIED room with a same-day arrival still offers check-out, not check
   expect(screen.queryByText(/john smith is arriving today/i)).not.toBeInTheDocument();
 });
 
-test('a DIRTY room offers a status-change action for Front Desk', () => {
+test('Front Desk can see a DIRTY room but is not offered any status change', () => {
   renderPanel(entry({ status: 'DIRTY' }), 'FRONT_DESK');
+  expect(screen.queryByRole('button', { name: /mark/i })).not.toBeInTheDocument();
+  expect(screen.getByText(/only housekeeping can change/i)).toBeInTheDocument();
+});
+
+test('Admin is offered status changes on a DIRTY room, and both booking and status on a clean one', () => {
+  const { unmount } = renderPanel(entry({ status: 'DIRTY' }), 'ADMIN');
   expect(screen.getByRole('button', { name: /mark clean/i })).toBeInTheDocument();
+  unmount();
+  renderPanel(entry({ status: 'VACANT_CLEAN' }), 'ADMIN');
+  expect(screen.getByLabelText(/guest name/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /mark maintenance/i })).toBeInTheDocument();
+});
+
+test('a MAINTENANCE room can be marked dirty as well as clean', () => {
+  renderPanel(entry({ status: 'MAINTENANCE' }), 'HOUSEKEEPING');
+  expect(screen.getByRole('button', { name: /mark dirty/i })).toBeInTheDocument();
 });
 
 test('a DIRTY room offers a status-change action for Housekeeping too', () => {
@@ -174,7 +189,7 @@ test('a DIRTY room offers a status-change action for Housekeeping too', () => {
   expect(screen.getByRole('button', { name: /mark clean/i })).toBeInTheDocument();
 });
 
-test('a MAINTENANCE room offers a status-change action for either role', () => {
+test('a MAINTENANCE room offers a status-change action for Housekeeping', () => {
   renderPanel(entry({ status: 'MAINTENANCE' }), 'HOUSEKEEPING');
   expect(screen.getByRole('button', { name: /mark clean/i })).toBeInTheDocument();
 });

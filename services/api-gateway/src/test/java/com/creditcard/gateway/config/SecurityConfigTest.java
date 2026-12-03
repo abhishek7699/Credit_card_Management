@@ -203,4 +203,38 @@ class SecurityConfigTest {
                 .exchange()
                 .expectStatus().isNotFound(); // not 401/403
     }
+
+    private static final String STATUS_URI = "/api/v1/rooms/00000000-0000-0000-0000-000000000000/status";
+
+    @Test
+    void frontDeskToken_patchRoomStatus_returns403() {
+        webClient.mutateWith(mockJwt().authorities(() -> "ROLE_FRONT_DESK"))
+                .patch().uri(STATUS_URI)
+                .exchange()
+                .expectStatus().isForbidden();
+    }
+
+    @Test
+    void housekeepingToken_patchRoomStatus_notForbidden() {
+        webClient.mutateWith(mockJwt().authorities(() -> "ROLE_HOUSEKEEPING"))
+                .patch().uri(STATUS_URI)
+                .exchange()
+                .expectStatus().isNotFound(); // not 401/403 — no booking-service in this slice
+    }
+
+    @Test
+    void adminToken_patchRoomStatus_notForbidden() {
+        webClient.mutateWith(mockJwt().authorities(() -> "ROLE_ADMIN"))
+                .patch().uri(STATUS_URI)
+                .exchange()
+                .expectStatus().isNotFound();
+    }
+
+    @Test
+    void frontDeskToken_getRoomBoard_notForbidden() {
+        webClient.mutateWith(mockJwt().authorities(() -> "ROLE_FRONT_DESK"))
+                .get().uri("/api/v1/rooms/board")
+                .exchange()
+                .expectStatus().isNotFound();
+    }
 }
