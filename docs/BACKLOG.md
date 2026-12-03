@@ -142,3 +142,14 @@ These were named up front as out of scope for every layer until explicitly start
 ## Distributed tracing
 
 - **fraud.alert.raised does not use the shared event envelope yet**: its payload is published in its own shape, not the envelope the other topics use. Left as is so the event format does not change in the tracing work. Move it onto the envelope in a separate change with a consumer migration (notification-service reads it).
+
+## Guest front office redesign
+
+- **No guest reviews, ratings or "popular" badges**: they would need real data. The trust cues on the page only state what the system does (pay at checkout, card checked and never stored, instant confirmation).
+- **Photos are illustrations**: three per room (room, bathroom, view), bundled in `frontend/public/rooms/`. Real photos need an image store or CDN and an upload path for staff.
+- **No shareable room link or deep link to a room**: the detail view is a dialog over the results, using the data the search already returned. A `/rooms/:id` page would need a public route through the gateway.
+- **Capacity is checked for guest bookings only**: a staff booking can still put more people in a room than it sleeps. Move the check into `BookingService` if front desk should be held to it too.
+- **Filter values are free text on the API**: an unknown room type or view just returns no rooms. Fine for now; validate against the known set if it ever matters.
+- **Rates were varied by hand in V13** (view, floor, bed type). There are still no pricing rules (weekends, seasons, length of stay).
+- **Guests filter does not prefill the booking form**: the guest enters adults and children again on the form.
+

@@ -10,8 +10,10 @@ locally with Docker Compose; see [Running locally](#running-locally) and [docs/D
 
 ## What it does
 
-**Guest front office** (`/`, no sign-in). A guest picks dates, sees the free rooms with a price for
-the stay and what is included, and books. They enter a card, but **nothing is charged**: the card is
+**Guest front office** (`/`, no sign-in). A guest is greeted for their time of day, picks dates, and
+sees the free rooms as cards: photo, bed, size, guests, view, amenity icons, nightly rate and the stay
+total. They can filter by room type, view, guests and price (the server does the filtering), open a
+room for its photo gallery and full details, and book beside a price summary. They enter a card, but **nothing is charged**: the card is
 only checked with Mastercard Account Validation to guarantee a pay-later booking. The system keeps
 the verdict, Mastercard's reference and the last 4 digits, never the card number or CVC.
 
@@ -20,12 +22,21 @@ check guests in, add charges (minibar, room service), and check out; checkout ch
 through the payment core. Housekeeping and admin change a room's status between clean, dirty and maintenance (front desk can see it but not change it; the gateway enforces this). A room can be booked for today only if it is clean; for a later date it can be dirty but not under maintenance. Bookings made online carry an
 **ONLINE** badge.
 
-| Room board | Checkout with a balance |
+| Guest: search and results | Guest: room details |
+|---|---|
+| ![Guest search and results](docs/screenshots/guest/02-desktop-results.png) | ![Room details](docs/screenshots/guest/04-desktop-room-detail.png) |
+| **Guest: booking summary and form** | **Guest on a phone** |
+| ![Booking summary](docs/screenshots/guest/05-desktop-booking.png) | ![Phone results](docs/screenshots/guest/12-phone-results.png) |
+
+More guest screenshots (hero, filters, confirmation, loading, empty and error states, tablet and phone)
+are in [docs/screenshots/guest/](docs/screenshots/guest/). The photos are original illustrations bundled
+with the app (`frontend/public/rooms/`); replace them with real photos by changing the `room_photos` rows.
+
+| Staff: room board | Staff: checkout with a balance |
 |---|---|
 | ![Room board](docs/screenshots/after/02-room-board.png) | ![Checkout and charges](docs/screenshots/after/05-panel-checkout-and-charges.png) |
 
-*These screenshots are of the staff app only. They were taken before the guest front office was added,
-so there is no screenshot of it yet.*
+The staff screenshots predate the room-status roles change; the guest ones are current.
 
 ## Services
 
@@ -282,10 +293,8 @@ with the cluster up, repeatedly, until it recovered on its own.
 - The acquirer name ("Chase") on a settlement batch is a display label. There is no bank connection.
 - No refunds, voids or reversals. A settled transaction stays settled.
 - Staff login is a dev-only role picker (`auth-mock`); real auth is on the backlog.
-- Booking's room search does not look at housekeeping status, so check-in can reject a room the search
-  returned. The e2e test works around this by reading the board.
 - Local e2e runs reuse the same Docker volumes, so room and booking state carries over between runs.
-- The staff-app screenshots predate the guest front office.
+- The staff-app screenshots predate the room-status roles change.
 
 ## Project layout
 

@@ -33,6 +33,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -55,6 +56,102 @@ class OnlineBookingServiceTest {
     void setUp() {
         service = new OnlineBookingService(roomAvailabilityService, bookingService, roomRepository,
                 new OnlineBookingPolicy(14, 365), cardValidationService);
+        // Any room the tests do not stub sleeps 2, which is what request() asks for.
+        lenient().when(roomRepository.findById(any()))
+                .thenReturn(Optional.of(room(UUID.randomUUID(), "199", "STANDARD", "100.00", List.of())));
+    }
+
+    private static Room detailedRoom(String number, String type, String view, String rate, int maxGuests, List<String> amenities) {
+        Room room = room(UUID.randomUUID(), number, type, rate, List.of("Wi-Fi"));
+        room.setRoomView(view);
+        room.setMaxGuests(maxGuests);
+        room.setAmenities(new java.util.LinkedHashSet<>(amenities));
+        room.setPhotos(List.of(new com.creditcard.booking.domain.RoomPhoto("/rooms/a.svg", "alt a")));
+        return room;
+    }
+
+    @Test
+    void search_filtersByTypeViewGuestsAndPrice_andReportsFacetsOfEverythingFree() {
+        Room cheapGarden = detailedRoom("101", "STANDARD", "GARDEN", "119.00", 2, List.of("DESK", "WIFI"));
+        Room cityFamily = detailedRoom("204", "DELUXE", "CITY", "199.00", 4, List.of("WIFI"));
+        Room sunnySuite = detailedRoom("306", "SUITE", "SUNNY", "349.00", 5, List.of("WIFI"));
+        when(roomAvailabilityService.findAvailable(TODAY.plusDays(1), TODAY.plusDays(2)))
+                .thenReturn(List.of(cheapGarden, cityFamily, sunnySuite));
+        var day1 = TODAY.plusDays(1);
+        var day2 = TODAY.plusDays(2);
+
+        assertThat(service.search(day1, day2, TODAY, new RoomSearchFilter("deluxe", null, null, null)).rooms())
+                .extracting(r -> r.roomNumber()).containsExactly("204");
+        assertThat(service.search(day1, day2, TODAY, new RoomSearchFilter(null, "SUNNY", null, null)).rooms())
+                .extracting(r -> r.roomNumber()).containsExactly("306");
+        assertThat(service.search(day1, day2, TODAY, new RoomSearchFilter(null, null, 3, null)).rooms())
+                .extracting(r -> r.roomNumber()).containsExactly("204", "306");
+        var priced = service.search(day1, day2, TODAY, new RoomSearchFilter(null, null, null, new BigDecimal("199.00")));
+        assertThat(priced.rooms()).extracting(r -> r.roomNumber()).containsExactly("101", "204");
+
+        // facets and totalAvailable ignore the filters, so the controls do not shrink as the guest narrows
+        assertThat(priced.totalAvailable()).isEqualTo(3);
+        assertThat(priced.facets().roomTypes()).containsExactly("DELUXE", "STANDARD", "SUITE");
+        assertThat(priced.facets().views()).containsExactly("CITY", "GARDEN", "SUNNY");
+        assertThat(priced.facets().maxGuests()).isEqualTo(5);
+        assertThat(priced.facets().minNightlyRate()).isEqualByComparingTo("119.00");
+        assertThat(priced.facets().maxNightlyRate()).isEqualByComparingTo("349.00");
+    }
+
+    @Test
+    void search_offerCarriesRoomDetails_withAmenitiesInDisplayOrder() {
+        Room room = detailedRoom("101", "STANDARD", "GARDEN", "119.00", 2, List.of("DESK", "WIFI", "MINIBAR"));
+        room.setDescription("Calm room.");
+        room.setBedType("Queen bed");
+        room.setSizeSqm(24);
+        room.setFloor(1);
+        room.setBathroom("PRIVATE_SHOWER");
+        room.setIncluded(List.of("Wi-Fi", "Breakfast"));
+        when(roomAvailabilityService.findAvailable(TODAY.plusDays(1), TODAY.plusDays(3))).thenReturn(List.of(room));
+
+        var offer = service.search(TODAY.plusDays(1), TODAY.plusDays(3), TODAY).rooms().get(0);
+
+        assertThat(offer.amenities()).containsExactly("WIFI", "MINIBAR", "DESK");
+        assertThat(offer.breakfastIncluded()).isTrue();
+        assertThat(offer.description()).isEqualTo("Calm room.");
+        assertThat(offer.bedType()).isEqualTo("Queen bed");
+        assertThat(offer.sizeSqm()).isEqualTo(24);
+        assertThat(offer.floor()).isEqualTo(1);
+        assertThat(offer.view()).isEqualTo("GARDEN");
+        assertThat(offer.bathroom()).isEqualTo("PRIVATE_SHOWER");
+        assertThat(offer.photos()).extracting(p -> p.url()).containsExactly("/rooms/a.svg");
+    }
+
+    @Test
+    void search_noRoomsFree_hasEmptyFacets() {
+        when(roomAvailabilityService.findAvailable(TODAY.plusDays(1), TODAY.plusDays(2))).thenReturn(List.of());
+
+        var response = service.search(TODAY.plusDays(1), TODAY.plusDays(2), TODAY);
+
+        assertThat(response.totalAvailable()).isZero();
+        assertThat(response.facets().maxGuests()).isZero();
+        assertThat(response.facets().roomTypes()).isEmpty();
+    }
+
+    @Test
+    void search_guestsBelowOne_isRejected() {
+        assertThatThrownBy(() -> service.search(TODAY.plusDays(1), TODAY.plusDays(2), TODAY,
+                new RoomSearchFilter(null, null, 0, null))).isInstanceOf(BookingWindowException.class);
+    }
+
+    @Test
+    void book_moreGuestsThanTheRoomSleeps_isRejectedBeforeTheCardIsChecked() {
+        UUID roomId = UUID.randomUUID();
+        Room small = room(roomId, "101", "STANDARD", "119.00", List.of());
+        small.setMaxGuests(2);
+        when(roomRepository.findById(roomId)).thenReturn(Optional.of(small));
+        PublicBookingRequest three = new PublicBookingRequest(roomId, TODAY.plusDays(1), TODAY.plusDays(2), "Jane Doe",
+                "+1-555-0100", null, null, 2, 1, null, null, null, CARD);
+
+        assertThatThrownBy(() -> service.book(three, TODAY)).isInstanceOf(BookingWindowException.class)
+                .hasMessageContaining("sleeps at most 2 guests (requested 3)");
+
+        verify(cardValidationService, never()).validate(any());
     }
 
     private static Room room(UUID id, String number, String type, String rate, List<String> included) {
@@ -63,6 +160,7 @@ class OnlineBookingServiceTest {
         room.setRoomNumber(number);
         room.setRoomType(type);
         room.setNightlyRate(new BigDecimal(rate));
+        room.setFloor(1);
         room.setIncluded(included);
         return room;
     }
@@ -177,7 +275,8 @@ class OnlineBookingServiceTest {
         when(cardValidationService.validate(CARD)).thenReturn(MATCHED);
         when(bookingService.createConfirmedBookingWithSource(eq(request(roomId, TODAY.plusDays(1), TODAY.plusDays(2)).toBookingRequest()),
                 eq(BookingSource.ONLINE), eq(MATCHED))).thenReturn(booking);
-        when(roomRepository.findById(roomId)).thenReturn(Optional.empty());
+        when(roomRepository.findById(roomId)).thenReturn(Optional.of(room(roomId, "102", "STANDARD", "129.00", List.of())))
+                .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.book(request(roomId, TODAY.plusDays(1), TODAY.plusDays(2)), TODAY))
                 .isInstanceOf(RoomNotFoundException.class);

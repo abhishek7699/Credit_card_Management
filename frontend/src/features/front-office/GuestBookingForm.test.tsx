@@ -2,16 +2,10 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import { GuestBookingForm } from './GuestBookingForm';
+import { makeRoom } from './testFixtures';
 import type { OfferRoom } from './types';
 
-const room: OfferRoom = {
-  roomId: 'r1',
-  roomNumber: '201',
-  roomType: 'DELUXE',
-  nightlyRate: 179,
-  total: 358,
-  included: ['Wi-Fi', 'Breakfast'],
-};
+const room: OfferRoom = makeRoom({ roomId: 'r1', roomNumber: '201', roomType: 'DELUXE', nightlyRate: 179, total: 358 });
 
 async function fillCard(overrides: Partial<Record<'number' | 'expiry' | 'cvv' | 'name', string>> = {}) {
   await userEvent.type(screen.getByLabelText('Card number'), overrides.number ?? '5102 5899 9999 9913');
