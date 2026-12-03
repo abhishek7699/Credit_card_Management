@@ -32,7 +32,7 @@ real identity provider, and neither must ever be exposed outside local dev/CI:
   `auth-service`) is a **standing** version of the same idea, for the staff
   frontend's dev-only login screen (layer 2d): it generates its own RSA keypair when
   the container starts, serves the same JWKS shape, and exposes `POST /dev/login`
-  — given `{"role": "FRONT_DESK"|"HOUSEKEEPING"}`, it signs and returns a JWT for
+  — given `{"role": "FRONT_DESK"|"HOUSEKEEPING"|"ADMIN"}`, it signs and returns a JWT for
   that role with **no password, credential, or identity check of any kind**. It
   stays up for as long as the compose stack does; the e2e script's own container
   (above) force-recreates/removes anything named `auth-service` regardless, so the

@@ -17,11 +17,15 @@ public class RoomAvailabilityService {
         this.roomRepository = roomRepository;
     }
 
-    /** FR-002: only rooms with no HELD/CONFIRMED booking overlapping [checkIn, checkOut). */
+    /** Rooms with no booking overlapping [checkIn, checkOut) whose status allows a booking for that
+     *  check-in (see RoomBookingRules: today needs VACANT_CLEAN, a later date only excludes MAINTENANCE). */
     public List<Room> findAvailable(LocalDate checkIn, LocalDate checkOut) {
         if (!checkOut.isAfter(checkIn)) {
             throw new InvalidDateRangeException(checkIn, checkOut);
         }
-        return roomRepository.findAvailable(checkIn, checkOut);
+        LocalDate today = LocalDate.now();
+        return roomRepository.findWithoutBookingsBetween(checkIn, checkOut).stream()
+                .filter(room -> RoomBookingRules.isBookable(room, checkIn, today))
+                .toList();
     }
 }

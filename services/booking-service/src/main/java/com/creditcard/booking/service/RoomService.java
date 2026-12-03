@@ -42,8 +42,8 @@ public class RoomService {
      */
     private static final Map<RoomStatus, Set<RoomStatus>> ALLOWED_TRANSITIONS = Map.of(
             RoomStatus.DIRTY, Set.of(RoomStatus.VACANT_CLEAN, RoomStatus.MAINTENANCE),
-            RoomStatus.VACANT_CLEAN, Set.of(RoomStatus.MAINTENANCE),
-            RoomStatus.MAINTENANCE, Set.of(RoomStatus.VACANT_CLEAN)
+            RoomStatus.VACANT_CLEAN, Set.of(RoomStatus.DIRTY, RoomStatus.MAINTENANCE),
+            RoomStatus.MAINTENANCE, Set.of(RoomStatus.VACANT_CLEAN, RoomStatus.DIRTY)
     );
 
     /** Statuses that count as "paid" toward a booking's balance due — same list as

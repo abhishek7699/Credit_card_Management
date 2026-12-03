@@ -17,7 +17,7 @@ the verdict, Mastercard's reference and the last 4 digits, never the card number
 
 **Staff app** (`/staff`, role-picker dev login). Front desk see a room board coloured by status,
 check guests in, add charges (minibar, room service), and check out; checkout charges the balance
-through the payment core. Housekeeping mark dirty rooms clean. Bookings made online carry an
+through the payment core. Housekeeping and admin change a room's status between clean, dirty and maintenance (front desk can see it but not change it; the gateway enforces this). A room can be booked for today only if it is clean; for a later date it can be dirty but not under maintenance. Bookings made online carry an
 **ONLINE** badge.
 
 | Room board | Checkout with a balance |

@@ -80,11 +80,11 @@ public class SecurityConfig {
                         // to check-in/check-out/room-search/booking-get too.
                         .pathMatchers(HttpMethod.GET, "/api/v1/rooms/board")
                                 .hasAnyRole("FRONT_DESK", "HOUSEKEEPING", "ADMIN")
-                        // Room status update (layer 2b) — same front-desk/housekeeping
-                        // split as the board, matched before the broad rule for the same
-                        // reason.
+                        // Room status update — housekeeping and admin only. Front desk can see
+                        // the board but not change a room's status (enforced here, not just in the
+                        // UI). Matched before the broad rule below for the same reason as the board.
                         .pathMatchers(HttpMethod.PATCH, "/api/v1/rooms/*/status")
-                                .hasAnyRole("FRONT_DESK", "HOUSEKEEPING", "ADMIN")
+                                .hasAnyRole("HOUSEKEEPING", "ADMIN")
                         // Booking detail and charges (layer 2c) — front-desk OR
                         // housekeeping (contracts/api.md FR-003/FR-014): housekeeping
                         // needs the balance/charges alongside the booking detail from the

@@ -110,10 +110,10 @@ async function mockApi(page: Page, options: { board?: unknown; boardStatus?: num
 }
 
 /** Puts the page straight into a logged-in front-desk session, as login would have. */
-async function signedInAsFrontDesk(page: Page) {
-  await page.addInitScript(() => {
-    sessionStorage.setItem('staffSession', JSON.stringify({ role: 'FRONT_DESK', token: 'test-token' }));
-  });
+async function signedInAsFrontDesk(page: Page, role: 'FRONT_DESK' | 'HOUSEKEEPING' = 'FRONT_DESK') {
+  await page.addInitScript((r) => {
+    sessionStorage.setItem('staffSession', JSON.stringify({ role: r, token: 'test-token' }));
+  }, role);
 }
 
 async function shot(page: Page, name: string) {
@@ -168,9 +168,9 @@ test('room panel: occupied with balance, check out and charges', async ({ page }
   await shot(page, '05-panel-checkout-and-charges.png');
 });
 
-test('room panel: dirty room, status change', async ({ page }) => {
+test('room panel: dirty room, status change (housekeeping)', async ({ page }) => {
   await mockApi(page);
-  await signedInAsFrontDesk(page);
+  await signedInAsFrontDesk(page, 'HOUSEKEEPING');
   await page.goto('/staff');
   await page.getByTestId('room-103').click();
   await expect(page.getByRole('button', { name: 'Mark Clean' })).toBeVisible();

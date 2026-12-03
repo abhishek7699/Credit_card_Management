@@ -14,20 +14,19 @@ import java.util.UUID;
 public interface RoomRepository extends JpaRepository<Room, UUID> {
 
     /**
-     * Rooms with no booking_room_nights row for any date in [checkIn, checkOut),
-     * excluding any room currently in MAINTENANCE regardless of that room's booking
-     * calendar (FR-002, FR-014, data-model.md).
+     * Rooms with no booking_room_nights row for any date in [checkIn, checkOut), whatever their
+     * status. Whether a room's status allows the booking is decided in one place,
+     * RoomBookingRules, not here.
      */
     @Query("""
         SELECT r FROM Room r
-        WHERE r.status <> com.creditcard.booking.domain.RoomStatus.MAINTENANCE
-        AND r.id NOT IN (
+        WHERE r.id NOT IN (
             SELECT brn.roomId FROM BookingRoomNight brn
             WHERE brn.stayDate >= :checkIn AND brn.stayDate < :checkOut
         )
         ORDER BY r.roomNumber
         """)
-    List<Room> findAvailable(@Param("checkIn") LocalDate checkIn, @Param("checkOut") LocalDate checkOut);
+    List<Room> findWithoutBookingsBetween(@Param("checkIn") LocalDate checkIn, @Param("checkOut") LocalDate checkOut);
 
     List<Room> findAllByOrderByFloorAscPositionAsc();
 

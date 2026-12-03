@@ -1,4 +1,4 @@
-export type StaffRole = 'FRONT_DESK' | 'HOUSEKEEPING';
+export type StaffRole = 'FRONT_DESK' | 'HOUSEKEEPING' | 'ADMIN';
 
 export type RoomStatus = 'VACANT_CLEAN' | 'OCCUPIED' | 'DIRTY' | 'MAINTENANCE';
 

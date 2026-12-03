@@ -50,6 +50,13 @@ test('selecting Housekeeping and submitting calls login with that role', async (
   expect(mockTrigger).toHaveBeenCalledWith('HOUSEKEEPING');
 });
 
+test('selecting Admin and submitting calls login with that role', async () => {
+  renderScreen();
+  await userEvent.click(screen.getByLabelText(/admin/i));
+  await userEvent.click(screen.getByRole('button', { name: /sign in/i }));
+  expect(mockTrigger).toHaveBeenCalledWith('ADMIN');
+});
+
 test('submitting with the default role calls login with FRONT_DESK', async () => {
   renderScreen();
   await userEvent.click(screen.getByRole('button', { name: /sign in/i }));
