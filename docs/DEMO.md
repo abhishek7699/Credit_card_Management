@@ -17,7 +17,7 @@ docker compose exec -T cockroachdb cockroach sql --insecure -e "INSERT INTO noti
 ```
 
 ## 2. Guest books (no sign-in)
-Open http://localhost:5173. Pick check-in **today**, check-out tomorrow, Search, Book a room, fill name and phone, then the
+Open http://localhost:5173. Pick check-in **today**, check-out tomorrow, Search (today's search lists only clean rooms). Try the filters, **View details** on a room, then **Book room N**, fill name and phone, then the
 Mastercard sandbox card: `5102589999999913`, `10/50`, CVV `123`, name `Jane Candy-Smith`. Confirm booking.
 The card is checked with Mastercard Account Validation and **not charged**; only the verdict, reference and last 4 are kept.
 ```bash
@@ -26,7 +26,7 @@ docker compose logs transaction-service | grep "Card validation"   # MATCHED ref
 
 ## 3. Staff handles the stay
 Open http://localhost:5173/staff, choose **Front Desk**, Sign in. The room shows an **ONLINE** badge.
-1. Click the room, **Check In** (if refused because the room is Dirty, book another room).
+1. Click the room, **Check In**.
 2. **Add Charge**: e.g. Minibar, 42.50.
 3. **Charge and Check Out** with the seeded card `4111111111111111`, `12/30`, CVV `123`, any name. The room turns Dirty.
    (The guest's sandbox card is only for the check; payment here goes through the built-in simulator.)

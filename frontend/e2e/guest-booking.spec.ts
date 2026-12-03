@@ -11,8 +11,11 @@ test('guest searches, opens the booking form for room 101 and sees the confirmat
   // Dec 1 to Dec 5 of the next December that is still ahead of today (and within the 365-day window).
   const now = new Date();
   const year = now.getUTCMonth() === 11 && now.getUTCDate() > 1 ? now.getUTCFullYear() + 1 : now.getUTCFullYear();
-  const checkIn = isoDate(new Date(Date.UTC(year, 11, 1)));
-  const checkOut = isoDate(new Date(Date.UTC(year, 11, 5)));
+  // Room 101 stays booked for those nights after a run, so a rerun on the same stack can start elsewhere:
+  // E2E_CHECK_IN=2027-05-03 npm run e2e
+  const start = process.env['E2E_CHECK_IN'] ? new Date(`${process.env['E2E_CHECK_IN']}T00:00:00Z`) : new Date(Date.UTC(year, 11, 1));
+  const checkIn = isoDate(start);
+  const checkOut = isoDate(new Date(start.getTime() + 4 * 86_400_000));
 
   await page.goto('/');
   await page.getByLabel('Check-in').fill(checkIn);
