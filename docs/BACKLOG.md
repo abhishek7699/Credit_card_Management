@@ -113,6 +113,8 @@ These were named up front as out of scope for every layer until explicitly start
 ## Spec 014 phase 2 deferrals
 
 - **Unresolved VOID retry**: when a VOID and its status lookup are both unresolved, the hold stays and `RELEASE_REJECTED` (`VOID_UNKNOWN`) is recorded with no retry. Needs a retry path (deterministic VOID ID makes it safe to repeat).
+- **The real Mastercard test environment is not wired into compose**: `docker-compose.yml` forwards none of `PAYMENT_PROCESSOR` or `MASTERCARD_*` to authorization-service or settlement-service. Only `docker-compose.mastercard-mock.yml` sets them (for the local mock). The spec quickstart's "export the variables, then `up`" recipe therefore does not reach the containers. Needs a second override that passes real credentials through from the shell, with no mock trust store.
+- **The real environment also needs phase 3 (payment sessions)**: on main the processor sends the card's Vault token as the gateway "session" (see `MastercardGatewayProcessor`), and the gateway and transaction-service reject a `paymentSessionId` body. A Vault token is not a valid Hosted Session, so the real gateway would not approve anything yet. The local mock accepts any token, which is why the mock works today and the real environment does not.
 
 ## Gateway (from PR #21)
 
