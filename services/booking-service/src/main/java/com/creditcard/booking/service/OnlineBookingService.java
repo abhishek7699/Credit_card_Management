@@ -3,10 +3,13 @@ package com.creditcard.booking.service;
 import com.creditcard.booking.controller.dto.PublicAvailabilityResponse;
 import com.creditcard.booking.controller.dto.PublicBookingRequest;
 import com.creditcard.booking.controller.dto.PublicBookingResponse;
+import com.creditcard.booking.controller.dto.PublicRoomFacets;
 import com.creditcard.booking.controller.dto.PublicRoomOffer;
+import com.creditcard.booking.controller.dto.PublicRoomPhoto;
 import com.creditcard.booking.domain.Booking;
 import com.creditcard.booking.domain.BookingSource;
 import com.creditcard.booking.domain.Room;
+import com.creditcard.booking.exception.BookingWindowException;
 import com.creditcard.booking.exception.RoomNotFoundException;
 import com.creditcard.booking.repository.RoomRepository;
 import org.springframework.stereotype.Service;
@@ -14,6 +17,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -43,14 +47,39 @@ public class OnlineBookingService {
         this.cardValidationService = cardValidationService;
     }
 
-    /** Available rooms for the range, each with its total for the stay and what's included. */
-    public PublicAvailabilityResponse search(LocalDate checkIn, LocalDate checkOut, LocalDate today) {
+    /** Display order for amenities, so every room lists them the same way. */
+    private static final List<String> AMENITY_ORDER =
+            List.of("WIFI", "TV", "AIR_CONDITIONING", "MINIBAR", "DESK");
+
+    /** Available rooms for the range that match the filters, each with its total for the stay and
+     *  its details, plus the facets (computed before filtering) the guest can filter by. */
+    public PublicAvailabilityResponse search(LocalDate checkIn, LocalDate checkOut, LocalDate today,
+                                             RoomSearchFilter filter) {
         policy.validate(checkIn, checkOut, today);
+        if (filter.guests() != null && filter.guests() < 1) {
+            throw new BookingWindowException("guests must be at least 1");
+        }
         long nights = nights(checkIn, checkOut);
-        List<PublicRoomOffer> rooms = roomAvailabilityService.findAvailable(checkIn, checkOut).stream()
+        List<Room> free = roomAvailabilityService.findAvailable(checkIn, checkOut);
+        List<PublicRoomOffer> rooms = free.stream()
+                .filter(filter::matches)
                 .map(room -> toOffer(room, nights))
                 .toList();
-        return new PublicAvailabilityResponse(checkIn, checkOut, nights, rooms);
+        return new PublicAvailabilityResponse(checkIn, checkOut, nights, rooms, free.size(), facets(free));
+    }
+
+    /** As {@link #search(LocalDate, LocalDate, LocalDate, RoomSearchFilter)} with no filters. */
+    public PublicAvailabilityResponse search(LocalDate checkIn, LocalDate checkOut, LocalDate today) {
+        return search(checkIn, checkOut, today, RoomSearchFilter.NONE);
+    }
+
+    private static PublicRoomFacets facets(List<Room> free) {
+        List<String> types = free.stream().map(Room::getRoomType).distinct().sorted().toList();
+        List<String> views = free.stream().map(Room::getRoomView).distinct().sorted().toList();
+        int maxGuests = free.stream().mapToInt(Room::getMaxGuests).max().orElse(0);
+        BigDecimal min = free.stream().map(Room::getNightlyRate).min(Comparator.naturalOrder()).orElse(BigDecimal.ZERO);
+        BigDecimal max = free.stream().map(Room::getNightlyRate).max(Comparator.naturalOrder()).orElse(BigDecimal.ZERO);
+        return new PublicRoomFacets(types, views, maxGuests, min, max);
     }
 
     /** Books the requested room for the guest. The card is checked first, with no charge (a failed
@@ -60,6 +89,7 @@ public class OnlineBookingService {
      *  RoomUnavailableException (409) if the room was taken, the same as for a staff booking. */
     public PublicBookingResponse book(PublicBookingRequest request, LocalDate today) {
         policy.validate(request.checkIn(), request.checkOut(), today);
+        checkCapacity(request);
         CardValidationResult cardCheck = cardValidationService.validate(request.card());
         Booking booking = bookingService.createConfirmedBookingWithSource(
                 request.toBookingRequest(), BookingSource.ONLINE, cardCheck);
@@ -77,10 +107,30 @@ public class OnlineBookingService {
                 true);
     }
 
+    /** A room sleeps at most {@code maxGuests} people in total; refused before the card is checked. */
+    private void checkCapacity(PublicBookingRequest request) {
+        Room room = roomRepository.findById(request.roomId())
+                .orElseThrow(() -> new RoomNotFoundException(request.roomId()));
+        int guests = (request.adults() != null ? request.adults() : 1)
+                + (request.children() != null ? request.children() : 0);
+        if (guests > room.getMaxGuests()) {
+            throw new BookingWindowException("room " + room.getRoomNumber() + " sleeps at most "
+                    + room.getMaxGuests() + " guests (requested " + guests + ")");
+        }
+    }
+
     private static PublicRoomOffer toOffer(Room room, long nights) {
         BigDecimal total = room.getNightlyRate().multiply(BigDecimal.valueOf(nights));
+        List<String> amenities = room.getAmenities().stream()
+                .sorted(Comparator.comparingInt(a -> AMENITY_ORDER.contains(a) ? AMENITY_ORDER.indexOf(a) : AMENITY_ORDER.size()))
+                .toList();
+        List<PublicRoomPhoto> photos = room.getPhotos().stream()
+                .map(p -> new PublicRoomPhoto(p.getUrl(), p.getAlt()))
+                .toList();
         return new PublicRoomOffer(room.getId(), room.getRoomNumber(), room.getRoomType(),
-                room.getNightlyRate(), total, room.getIncluded());
+                room.getNightlyRate(), total, room.getIncluded(), room.getDescription(), room.getBedType(),
+                room.getSizeSqm(), room.getMaxGuests(), room.getFloor(), room.getRoomView(), room.getBathroom(),
+                amenities, room.getIncluded().contains("Breakfast"), photos);
     }
 
     private static long nights(LocalDate checkIn, LocalDate checkOut) {

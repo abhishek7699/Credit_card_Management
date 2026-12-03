@@ -4,6 +4,7 @@ import com.creditcard.booking.controller.dto.PublicBookingRequest;
 import com.creditcard.booking.controller.dto.PublicAvailabilityResponse;
 import com.creditcard.booking.controller.dto.PublicBookingResponse;
 import com.creditcard.booking.service.OnlineBookingService;
+import com.creditcard.booking.service.RoomSearchFilter;
 import jakarta.validation.Valid;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 
 /**
@@ -34,8 +36,17 @@ public class PublicBookingController {
     @GetMapping("/availability")
     public PublicAvailabilityResponse availability(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate checkIn,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate checkOut) {
-        return onlineBookingService.search(checkIn, checkOut, LocalDate.now());
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate checkOut,
+            @RequestParam(required = false) String roomType,
+            @RequestParam(required = false) String view,
+            @RequestParam(required = false) Integer guests,
+            @RequestParam(required = false) BigDecimal maxPrice) {
+        return onlineBookingService.search(checkIn, checkOut, LocalDate.now(),
+                new RoomSearchFilter(blankToNull(roomType), blankToNull(view), guests, maxPrice));
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     @PostMapping("/bookings")

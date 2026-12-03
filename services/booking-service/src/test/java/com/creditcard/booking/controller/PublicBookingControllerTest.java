@@ -2,7 +2,10 @@ package com.creditcard.booking.controller;
 
 import com.creditcard.booking.controller.dto.PublicAvailabilityResponse;
 import com.creditcard.booking.controller.dto.PublicBookingResponse;
+import com.creditcard.booking.controller.dto.PublicRoomFacets;
 import com.creditcard.booking.controller.dto.PublicRoomOffer;
+import com.creditcard.booking.controller.dto.PublicRoomPhoto;
+import com.creditcard.booking.service.RoomSearchFilter;
 import com.creditcard.booking.domain.BookingStatus;
 import com.creditcard.booking.exception.BookingWindowException;
 import com.creditcard.booking.exception.CardNotVerifiedException;
@@ -21,6 +24,7 @@ import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -46,10 +50,13 @@ class PublicBookingControllerTest {
     @Test
     void availability_returnsRoomsWithTotalsAndIncluded() throws Exception {
         PublicRoomOffer offer = new PublicRoomOffer(UUID.randomUUID(), "201", "DELUXE",
-                new BigDecimal("179.00"), new BigDecimal("358.00"), List.of("Wi-Fi", "Breakfast"));
-        when(onlineBookingService.search(eq(LocalDate.of(2030, 1, 10)), eq(LocalDate.of(2030, 1, 12)), any()))
+                new BigDecimal("179.00"), new BigDecimal("358.00"), List.of("Wi-Fi", "Breakfast"),
+                "A spacious room.", "King bed", 32, 2, 2, "GARDEN", "PRIVATE_BATHTUB",
+                List.of("WIFI", "TV"), true, List.of(new PublicRoomPhoto("/rooms/a.svg", "Room 201")));
+        when(onlineBookingService.search(eq(LocalDate.of(2030, 1, 10)), eq(LocalDate.of(2030, 1, 12)), any(), any()))
                 .thenReturn(new PublicAvailabilityResponse(LocalDate.of(2030, 1, 10), LocalDate.of(2030, 1, 12), 2,
-                        List.of(offer)));
+                        List.of(offer), 5, new PublicRoomFacets(List.of("DELUXE"), List.of("GARDEN"), 4,
+                        new BigDecimal("119.00"), new BigDecimal("349.00"))));
 
         mockMvc.perform(get("/api/v1/public/availability")
                         .param("checkIn", "2030-01-10")
@@ -58,12 +65,30 @@ class PublicBookingControllerTest {
                 .andExpect(jsonPath("$.nights").value(2))
                 .andExpect(jsonPath("$.rooms[0].roomNumber").value("201"))
                 .andExpect(jsonPath("$.rooms[0].total").value(358.00))
-                .andExpect(jsonPath("$.rooms[0].included[1]").value("Breakfast"));
+                .andExpect(jsonPath("$.rooms[0].included[1]").value("Breakfast"))
+                .andExpect(jsonPath("$.rooms[0].view").value("GARDEN"))
+                .andExpect(jsonPath("$.rooms[0].photos[0].url").value("/rooms/a.svg"))
+                .andExpect(jsonPath("$.totalAvailable").value(5))
+                .andExpect(jsonPath("$.facets.maxGuests").value(4));
+    }
+
+    @Test
+    void availability_passesTheFiltersToTheService() throws Exception {
+        when(onlineBookingService.search(any(), any(), any(), any())).thenReturn(new PublicAvailabilityResponse(
+                LocalDate.of(2030, 1, 10), LocalDate.of(2030, 1, 12), 2, List.of(), 0,
+                new PublicRoomFacets(List.of(), List.of(), 0, BigDecimal.ZERO, BigDecimal.ZERO)));
+
+        mockMvc.perform(get("/api/v1/public/availability")
+                        .param("checkIn", "2030-01-10").param("checkOut", "2030-01-12")
+                        .param("roomType", "DELUXE").param("view", " ").param("guests", "3").param("maxPrice", "200"))
+                .andExpect(status().isOk());
+
+        verify(onlineBookingService).search(any(), any(), any(), eq(new RoomSearchFilter("DELUXE", null, 3, new BigDecimal("200"))));
     }
 
     @Test
     void availability_outsideOnlineRules_returns400WithTheReason() throws Exception {
-        when(onlineBookingService.search(any(), any(), any()))
+        when(onlineBookingService.search(any(), any(), any(), any()))
                 .thenThrow(new BookingWindowException("a stay can be at most 14 nights (requested 20)"));
 
         mockMvc.perform(get("/api/v1/public/availability")
