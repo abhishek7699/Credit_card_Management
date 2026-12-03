@@ -1,0 +1,19 @@
+{
+  "name": "MOCK Mastercard Gateway: VOID accepted",
+  "priority": 5,
+  "request": {
+    "method": "PUT",
+    "urlPathPattern": "/api/rest/version/[^/]+/merchant/[^/]+/order/[^/]+/transaction/[^/]+",
+    "bodyPatterns": [
+      { "matches": "(?s).*\"apiOperation\"\\s*:\\s*\"VOID\".*" }
+    ]
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Mock": "mastercard-gateway-mock (local mock, not Mastercard)"
+    },
+    "body": "{\"result\":\"SUCCESS\",\"response\":{\"gatewayCode\":\"APPROVED\"}}"
+  }
+}

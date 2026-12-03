@@ -1,0 +1,115 @@
+# Runs the Mastercard Gateway payment processor end to end against a LOCAL MOCK, with no credentials.
+# Layer it over the normal stack. The default stack, CI and the e2e do NOT use this file.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.mastercard-mock.yml \
+#       --profile dev --profile mastercard-mock up -d --build
+#
+# Both flags are needed: the override switches authorization-service and settlement-service to
+# PAYMENT_PROCESSOR=mastercard, and the mastercard-mock profile starts the mock they now depend on.
+# Without the profile, compose stops with "depends on undefined service" instead of starting a
+# processor that has nothing to talk to.
+#
+# THE MOCK IS NOT MASTERCARD. It is WireMock serving fixed answers (mocks/mastercard-gateway/mappings):
+#   AUTHORIZE for the documented decline card 4000000000000002  -> DECLINED
+#   AUTHORIZE for any other card, e.g. the seeded 4111111111111111 -> APPROVED
+#   VOID, CAPTURE                                               -> accepted
+#   anything else (e.g. a status lookup)                        -> 404, which the client treats as UNKNOWN
+# It never sees a card number: with this processor the services send it the card's Vault token, and the
+# decline rule is keyed to that token (registered at startup by mastercard-gateway-mock-seed).
+# See docs/DEMO.md.
+#
+# To use the real Mastercard test environment instead, do not use this file: see docs/DEMO.md.
+services:
+  # One-shot: makes the mock's self-signed TLS certificate and a truststore that trusts only it.
+  mastercard-gateway-mock-tls:
+    profiles: ["mastercard-mock"]
+    image: eclipse-temurin:17-jre-jammy
+    container_name: mastercard-gateway-mock-tls
+    entrypoint: ["sh", "/mock/generate-tls.sh"]
+    restart: "no"
+    volumes:
+      - ./mocks/mastercard-gateway/generate-tls.sh:/mock/generate-tls.sh:ro
+      - mastercard-mock-tls:/tls
+
+  # The mock itself. HTTPS only on the compose network, as https://mastercard-gateway-mock:8443.
+  mastercard-gateway-mock:
+    profiles: ["mastercard-mock"]
+    # Same WireMock 2.35.1 the library tests use. The "-1" is the Docker image's packaging revision
+    # (there is no plain 2.35.1 tag); it is published for amd64 and arm64.
+    image: wiremock/wiremock:2.35.1-1
+    container_name: mastercard-gateway-mock
+    depends_on:
+      mastercard-gateway-mock-tls:
+        condition: service_completed_successfully
+    entrypoint:
+      - sh
+      - -c
+      - 'echo "*** MOCK Mastercard Gateway (WireMock, local only, NOT Mastercard) ***"; exec /docker-entrypoint.sh "$$@"'
+      - --
+    command:
+      - --https-port
+      - "8443"
+      - --https-keystore
+      - /tls/keystore.p12
+      - --keystore-password
+      - changeit
+      - --key-manager-password
+      - changeit
+      - --verbose
+    volumes:
+      - ./mocks/mastercard-gateway/mappings:/home/wiremock/mappings:ro
+      - mastercard-mock-tls:/tls:ro
+    ports:
+      # Localhost only, for poking it with curl. The services use the compose-network name.
+      - "127.0.0.1:8443:8443"
+
+  # One-shot: registers the "decline this test card" rule on the mock (asks Vault for the card's token).
+  # Re-run it with `up mastercard-gateway-mock-seed` if you restart only the mock.
+  mastercard-gateway-mock-seed:
+    profiles: ["mastercard-mock"]
+    image: cockroachdb/cockroach:v23.2.0
+    container_name: mastercard-gateway-mock-seed
+    depends_on:
+      vault:
+        condition: service_healthy
+      mastercard-gateway-mock:
+        condition: service_started
+    restart: "no"
+    environment:
+      VAULT_DEV_ROOT_TOKEN: ${VAULT_DEV_ROOT_TOKEN}
+      MOCK_DECLINE_PAN: ${MOCK_DECLINE_PAN:-4000000000000002}
+    entrypoint: ["/bin/bash", "/mock/register-decline-card.sh"]
+    volumes:
+      - ./mocks/mastercard-gateway/register-decline-card.sh:/mock/register-decline-card.sh:ro
+      - mastercard-mock-tls:/tls:ro
+
+  authorization-service:
+    environment:
+      # Restated in full: an override REPLACES this value, so the memory flags from docker-compose.yml
+      # are repeated here, followed by the one extra trust anchor (the mock's certificate only).
+      JAVA_TOOL_OPTIONS: "-Xmx256m -XX:MaxMetaspaceSize=128m -Djavax.net.ssl.trustStore=/run/mastercard-mock/truststore.p12 -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStorePassword=changeit"
+      PAYMENT_PROCESSOR: mastercard
+      MASTERCARD_BASE_URL: https://mastercard-gateway-mock:8443
+      MASTERCARD_MERCHANT_ID: MOCK-MERCHANT
+      MASTERCARD_API_PASSWORD: mock-password-not-a-secret
+    volumes:
+      - mastercard-mock-tls:/run/mastercard-mock:ro
+    depends_on:
+      mastercard-gateway-mock:
+        condition: service_started
+
+  settlement-service:
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xmx256m -XX:MaxMetaspaceSize=128m -Djavax.net.ssl.trustStore=/run/mastercard-mock/truststore.p12 -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStorePassword=changeit"
+      PAYMENT_PROCESSOR: mastercard
+      MASTERCARD_BASE_URL: https://mastercard-gateway-mock:8443
+      MASTERCARD_MERCHANT_ID: MOCK-MERCHANT
+      MASTERCARD_API_PASSWORD: mock-password-not-a-secret
+    volumes:
+      - mastercard-mock-tls:/run/mastercard-mock:ro
+    depends_on:
+      mastercard-gateway-mock:
+        condition: service_started
+
+volumes:
+  mastercard-mock-tls:
