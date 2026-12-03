@@ -5,6 +5,15 @@ import type {
   OnlineBookingRequest,
 } from '../features/front-office/types';
 
+export interface AvailabilityArgs {
+  checkIn: string;
+  checkOut: string;
+  roomType?: string;
+  view?: string;
+  guests?: number | null;
+  maxPrice?: number | null;
+}
+
 /**
  * The guest-facing API (front office, layer 2d). Deliberately sends NO staff token.
  * The gateway checks any Bearer header even on a public route, so a stale staff token
@@ -16,10 +25,18 @@ export const publicApi = createApi({
     baseUrl: import.meta.env['VITE_API_BASE_URL'] as string,
   }),
   endpoints: (build) => ({
-    getAvailability: build.query<AvailabilityResponse, { checkIn: string; checkOut: string }>({
-      query: ({ checkIn, checkOut }) => ({
+    getAvailability: build.query<AvailabilityResponse, AvailabilityArgs>({
+      query: ({ checkIn, checkOut, roomType, view, guests, maxPrice }) => ({
         url: '/api/v1/public/availability',
-        params: { checkIn, checkOut },
+        // Only the filters the guest actually set are sent; the server does the filtering.
+        params: {
+          checkIn,
+          checkOut,
+          ...(roomType ? { roomType } : {}),
+          ...(view ? { view } : {}),
+          ...(guests ? { guests } : {}),
+          ...(maxPrice ? { maxPrice } : {}),
+        },
       }),
     }),
     createOnlineBooking: build.mutation<OnlineBookingConfirmation, OnlineBookingRequest>({

@@ -9,6 +9,8 @@ import { publicApi } from '../../store/publicApi';
 import { store } from '../../store';
 import BookingConfirmation from './BookingConfirmation';
 import FrontOffice from './FrontOffice';
+import { makeAvailability, makeRoom } from './testFixtures';
+import type { OfferRoom } from './types';
 
 function renderFrontOffice() {
   return render(
@@ -23,18 +25,11 @@ function renderFrontOffice() {
   );
 }
 
-const ROOM_101 = {
-  roomId: 'room-101',
-  roomNumber: '101',
-  roomType: 'STANDARD',
-  nightlyRate: 129,
-  total: 258,
-  included: ['Wi-Fi'],
-};
+const ROOM_101 = makeRoom();
 
 function availabilityWith(rooms: unknown[]) {
   return http.get('*/api/v1/public/availability', () =>
-    HttpResponse.json({ checkIn: '2030-01-10', checkOut: '2030-01-12', nights: 2, rooms }),
+    HttpResponse.json(makeAvailability(rooms as OfferRoom[])),
   );
 }
 
@@ -66,7 +61,7 @@ test('greets the guest by their local hour', () => {
   expect(screen.getByRole('heading', { name: 'Good morning. Welcome.' })).toBeInTheDocument();
 });
 
-test('searching shows each free room with its nightly rate, total and inclusions', async () => {
+test('searching shows each free room with its nightly rate, total and amenities', async () => {
   server.use(availabilityWith([ROOM_101]));
   renderFrontOffice();
 
@@ -77,6 +72,7 @@ test('searching shows each free room with its nightly rate, total and inclusions
   expect(offer).toHaveTextContent('$129.00 per night');
   expect(offer).toHaveTextContent('Total for 2 nights: $258.00');
   expect(offer).toHaveTextContent('Wi-Fi');
+  expect(offer).toHaveTextContent('Queen bed');
 });
 
 test('asks for both dates before searching', async () => {
@@ -217,4 +213,184 @@ test('a card that cannot be verified is rejected with a clear message, and the c
   expect(screen.queryByRole('heading', { name: 'Booking confirmed' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Confirm booking' })).toBeInTheDocument();
   expect(JSON.stringify(store.getState())).not.toContain('5102589999999913');
+});
+
+async function searchJan10to12() {
+  setDates('2030-01-10', '2030-01-12');
+  await userEvent.click(screen.getByRole('button', { name: 'Search rooms' }));
+}
+
+test('filters are sent to the server, which does the filtering', async () => {
+  const urls: URL[] = [];
+  server.use(
+    http.get('*/api/v1/public/availability', ({ request }) => {
+      urls.push(new URL(request.url));
+      return HttpResponse.json(makeAvailability([ROOM_101]));
+    }),
+  );
+  renderFrontOffice();
+  await searchJan10to12();
+  await screen.findByTestId('offer-101');
+  expect(urls[0]!.searchParams.has('roomType')).toBe(false);
+
+  await userEvent.selectOptions(screen.getByLabelText('Room type'), 'DELUXE');
+  await userEvent.selectOptions(screen.getByLabelText('View'), 'CITY');
+  await userEvent.selectOptions(screen.getByLabelText('Guests'), '3');
+  fireEvent.change(screen.getByLabelText('Max price per night', { selector: 'input' }), { target: { value: '200' } });
+
+  await waitFor(() => {
+    const last = urls[urls.length - 1]!.searchParams;
+    expect(last.get('roomType')).toBe('DELUXE');
+    expect(last.get('view')).toBe('CITY');
+    expect(last.get('guests')).toBe('3');
+    expect(last.get('maxPrice')).toBe('200');
+  });
+  // the controls stay put while the filtered list reloads
+  expect(screen.getByRole('form', { name: 'Filter rooms' })).toBeInTheDocument();
+});
+
+test('says nothing matches when the filters exclude every free room, and Clear filters brings them back', async () => {
+  server.use(
+    http.get('*/api/v1/public/availability', ({ request }) => {
+      const filtered = new URL(request.url).searchParams.has('roomType');
+      return HttpResponse.json(makeAvailability(filtered ? [] : [ROOM_101], { totalAvailable: 1 }));
+    }),
+  );
+  renderFrontOffice();
+  await searchJan10to12();
+  await screen.findByTestId('offer-101');
+
+  await userEvent.selectOptions(screen.getByLabelText('Room type'), 'DELUXE');
+  expect(await screen.findByText(/no rooms match your filters/i)).toBeInTheDocument();
+
+  await userEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0]!);
+  expect(await screen.findByTestId('offer-101')).toBeInTheDocument();
+});
+
+test('a new search starts with no filters', async () => {
+  server.use(availabilityWith([ROOM_101]));
+  renderFrontOffice();
+  await searchJan10to12();
+  await screen.findByTestId('offer-101');
+  await userEvent.selectOptions(screen.getByLabelText('Room type'), 'DELUXE');
+
+  setDates('2030-01-10', '2030-01-13');
+  await userEvent.click(screen.getByRole('button', { name: 'Search rooms' }));
+
+  await waitFor(() => expect(screen.getByLabelText('Room type')).toHaveValue(''));
+});
+
+test('View details opens the room, and Book this room moves on to the summary and the form', async () => {
+  server.use(availabilityWith([ROOM_101]));
+  renderFrontOffice();
+  await searchJan10to12();
+  await userEvent.click(await screen.findByRole('button', { name: 'View details for room 101' }));
+
+  expect(screen.getByRole('dialog', { name: 'Room 101' })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Book this room' }));
+
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.getByRole('form', { name: 'Your details for room 101' })).toBeInTheDocument();
+  expect(screen.getByRole('complementary', { name: 'Booking summary' })).toBeInTheDocument();
+});
+
+test('closing the room details leaves the list as it was', async () => {
+  server.use(availabilityWith([ROOM_101]));
+  renderFrontOffice();
+  await searchJan10to12();
+  await userEvent.click(await screen.findByRole('button', { name: 'View details for room 101' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Close room details' }));
+
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.getByTestId('offer-101')).toBeInTheDocument();
+});
+
+test('the summary shows the nights, the rate and the server total; a different room can be chosen', async () => {
+  server.use(availabilityWith([ROOM_101]));
+  renderFrontOffice();
+  await searchJan10to12();
+  await userEvent.click(await screen.findByRole('button', { name: 'Book room 101' }));
+
+  const summary = screen.getByRole('complementary', { name: 'Booking summary' });
+  expect(summary).toHaveTextContent('2 nights');
+  expect(summary).toHaveTextContent('$129.00 per night');
+  expect(screen.getByTestId('summary-total')).toHaveTextContent('$258.00');
+
+  await userEvent.click(screen.getByRole('button', { name: 'Choose a different room' }));
+  expect(screen.queryByRole('form', { name: /your details/i })).not.toBeInTheDocument();
+});
+
+test('choosing a room hands the page to the booking step, and choosing another brings the list back', async () => {
+  const urls: string[] = [];
+  server.use(
+    http.get('*/api/v1/public/availability', ({ request }) => {
+      urls.push(request.url);
+      return HttpResponse.json(makeAvailability([ROOM_101]));
+    }),
+  );
+  renderFrontOffice();
+  await searchJan10to12();
+  await userEvent.click(await screen.findByRole('button', { name: 'Book room 101' }));
+
+  expect(screen.queryByRole('form', { name: 'Filter rooms' })).not.toBeInTheDocument();
+  expect(screen.queryByTestId('offer-101')).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole('button', { name: 'Choose a different room' }));
+
+  expect(await screen.findByTestId('offer-101')).toBeInTheDocument();
+  expect(screen.getByRole('form', { name: 'Filter rooms' })).toBeInTheDocument();
+  expect(urls).toHaveLength(1); // the list came from the cache, not another request
+});
+
+test('shows loading placeholders while the first search runs', async () => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  server.use(
+    http.get('*/api/v1/public/availability', async () => {
+      await gate;
+      return HttpResponse.json(makeAvailability([ROOM_101]));
+    }),
+  );
+  renderFrontOffice();
+  await searchJan10to12();
+
+  expect(await screen.findByText('Checking availability…')).toBeInTheDocument();
+  release();
+  expect(await screen.findByTestId('offer-101')).toBeInTheDocument();
+  expect(screen.queryByText('Checking availability…')).not.toBeInTheDocument();
+});
+
+test('a server failure shows an error and a Try again button that searches once more', async () => {
+  let calls = 0;
+  server.use(
+    http.get('*/api/v1/public/availability', () => {
+      calls += 1;
+      return calls === 1
+        ? HttpResponse.json({}, { status: 500 })
+        : HttpResponse.json(makeAvailability([ROOM_101]));
+    }),
+  );
+  renderFrontOffice();
+  await searchJan10to12();
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong. Please try again.');
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+  expect(await screen.findByTestId('offer-101')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+test('a room that sleeps fewer guests than asked for shows the server message on the form', async () => {
+  server.use(
+    availabilityWith([ROOM_101]),
+    http.post('*/api/v1/public/bookings', () =>
+      HttpResponse.json({ error: 'room 101 sleeps at most 2 guests (requested 3)' }, { status: 400 })),
+  );
+  renderFrontOffice();
+  await searchJan10to12();
+  await userEvent.click(await screen.findByRole('button', { name: 'Book room 101' }));
+  await fillGuestAndCard();
+  await userEvent.click(screen.getByRole('button', { name: 'Confirm booking' }));
+
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Room 101 sleeps at most 2 guests'));
 });

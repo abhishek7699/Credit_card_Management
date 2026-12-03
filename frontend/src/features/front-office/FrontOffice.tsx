@@ -3,19 +3,20 @@ import { useNavigate } from 'react-router-dom';
 import { skipToken } from '@reduxjs/toolkit/query';
 import { useCreateOnlineBookingMutation, useGetAvailabilityQuery } from '../../store/publicApi';
 import { AvailableRooms } from './AvailableRooms';
+import { BookingSummary } from './BookingSummary';
+import { FilterBar } from './FilterBar';
+import { NO_FILTERS, hasFilters } from './filters';
 import { GuestBookingForm, type GuestDetails } from './GuestBookingForm';
+import { RoomDetailDialog } from './RoomDetailDialog';
+import { SearchHero, type Dates } from './SearchHero';
 import { errorMessage } from './apiError';
 import { greetingFor } from './greeting';
 import { localIsoDate } from './format';
-import type { OfferRoom } from './types';
+import type { OfferRoom, RoomFilters } from './types';
 
-interface Dates {
-  checkIn: string;
-  checkOut: string;
-}
-
-/** The guest's front page at /: a greeting for their local time, a date search, the rooms
- *  free for those dates, and the booking form. Every price and rule comes from the server. */
+/** The guest's front page at /: a greeting for their local time, a date search, filters, the rooms free for
+ *  those dates, a room detail view, and the booking form beside a price summary. Every price and rule
+ *  comes from the server; this page only displays and submits. */
 export default function FrontOffice() {
   const navigate = useNavigate();
   const greeting = useMemo(() => greetingFor(new Date().getHours()), []);
@@ -24,21 +25,26 @@ export default function FrontOffice() {
   const [draft, setDraft] = useState<Dates>({ checkIn: '', checkOut: '' });
   const [searched, setSearched] = useState<Dates | null>(null);
   const [dateError, setDateError] = useState<string | null>(null);
+  const [filters, setFilters] = useState<RoomFilters>(NO_FILTERS);
   const [selected, setSelected] = useState<OfferRoom | null>(null);
+  const [detail, setDetail] = useState<OfferRoom | null>(null);
 
-  const availability = useGetAvailabilityQuery(searched ?? skipToken);
-  // `data` keeps the last *successful* search after a failed one, so it would show rooms priced
-  // for other dates. `currentData` is only ever the answer to the dates searched right now.
+  const availability = useGetAvailabilityQuery(searched ? { ...searched, ...filters } : skipToken);
+  const [createBooking, booking] = useCreateOnlineBookingMutation();
+
+  // `data` keeps the last *successful* search after a failed one, so it would show rooms priced for
+  // other dates. `currentData` is only ever the answer to what was asked for just now.
   const offers = availability.currentData;
+  // The filter controls keep the last good facets while a filtered search reloads, so they do not vanish.
+  const facets = availability.data?.facets;
   const formRef = useRef<HTMLDivElement>(null);
 
-  // The form sits below the whole room list; bring it into view so a click visibly does something.
+  // The form sits below the room list; bring it into view so a click visibly does something.
   useEffect(() => {
     if (!selected) return;
     formRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
     formRef.current?.querySelector('input')?.focus({ preventScroll: true });
   }, [selected]);
-  const [createBooking, booking] = useCreateOnlineBookingMutation();
 
   function handleSearch(event: FormEvent) {
     event.preventDefault();
@@ -52,7 +58,14 @@ export default function FrontOffice() {
     }
     setDateError(null);
     setSelected(null);
+    setDetail(null);
+    setFilters(NO_FILTERS);
     setSearched(draft);
+  }
+
+  function chooseRoom(room: OfferRoom) {
+    setDetail(null);
+    setSelected(room);
   }
 
   async function handleBook(details: GuestDetails) {
@@ -71,62 +84,88 @@ export default function FrontOffice() {
   }
 
   const searchError = dateError ?? (availability.error ? errorMessage(availability.error) : null);
+  const loading = Boolean(searched) && availability.isFetching && !offers;
 
   return (
-    <main className="mx-auto max-w-3xl space-y-6 p-4">
-      <header className="space-y-1">
-        <h1 className="text-3xl font-bold">{greeting}. Welcome.</h1>
-        <p className="text-slate-700">Choose your dates to see the rooms that are free.</p>
-      </header>
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <SearchHero
+        greeting={greeting}
+        draft={draft}
+        min={today}
+        error={searchError}
+        searching={availability.isFetching}
+        onChange={setDraft}
+        onSubmit={handleSearch}
+      />
 
-      <form aria-label="Find a room" onSubmit={handleSearch} noValidate className="flex flex-wrap items-end gap-4">
-        <label className="flex flex-col text-sm font-medium">
-          Check-in
-          <input
-            type="date"
-            name="checkIn"
-            min={today}
-            value={draft.checkIn}
-            onChange={(e) => setDraft({ ...draft, checkIn: e.target.value })}
-            className="rounded border border-slate-300 bg-white px-3 py-2"
-          />
-        </label>
-        <label className="flex flex-col text-sm font-medium">
-          Check-out
-          <input
-            type="date"
-            name="checkOut"
-            min={draft.checkIn || today}
-            value={draft.checkOut}
-            onChange={(e) => setDraft({ ...draft, checkOut: e.target.value })}
-            className="rounded border border-slate-300 bg-white px-3 py-2"
-          />
-        </label>
-        <button type="submit" className="rounded bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700">
-          Search rooms
-        </button>
-      </form>
+      <main className="mx-auto max-w-5xl space-y-6 px-4 py-8">
+        {/* Once a room is chosen the booking step takes over the page; "Choose a different room" brings the list back. */}
+        {!selected && searched && facets && !availability.isError && (
+          <FilterBar facets={facets} filters={filters} onChange={setFilters} />
+        )}
 
-      {searchError && (
-        <p role="alert" className="rounded bg-red-50 p-3 text-red-800">
-          {searchError}
-        </p>
-      )}
-      {searched && availability.isFetching && <p className="text-slate-600">Checking availability…</p>}
-      {searched && offers && (
-        <AvailableRooms rooms={offers.rooms} nights={offers.nights} onSelect={setSelected} />
-      )}
+        {!selected && loading && <LoadingRooms />}
 
-      {selected && searched && offers && (
-        <div ref={formRef}>
-          <GuestBookingForm
-            room={selected}
-            onSubmit={handleBook}
-            submitting={booking.isLoading}
-            serverError={booking.error ? errorMessage(booking.error) : null}
+        {availability.isError && searched && (
+          <button
+            type="button"
+            onClick={() => availability.refetch()}
+            className="min-h-11 rounded-lg border border-slate-300 bg-white px-4 py-2 font-medium text-slate-800 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600"
+          >
+            Try again
+          </button>
+        )}
+
+        {!selected && searched && offers && (
+          <AvailableRooms
+            rooms={offers.rooms}
+            nights={offers.nights}
+            totalAvailable={offers.totalAvailable}
+            filtered={hasFilters(filters)}
+            onSelect={chooseRoom}
+            onDetails={setDetail}
+            onClearFilters={() => setFilters(NO_FILTERS)}
           />
-        </div>
+        )}
+
+        {selected && searched && offers && (
+          <section aria-label="Your booking" className="grid gap-6 lg:grid-cols-[1fr_20rem] lg:items-start">
+            <div ref={formRef} className="order-2 scroll-mt-4 lg:order-1">
+              <GuestBookingForm
+                room={selected}
+                onSubmit={handleBook}
+                submitting={booking.isLoading}
+                serverError={booking.error ? errorMessage(booking.error) : null}
+              />
+            </div>
+            <div className="order-1 lg:sticky lg:top-4 lg:order-2">
+              <BookingSummary
+                room={selected}
+                checkIn={searched.checkIn}
+                checkOut={searched.checkOut}
+                nights={offers.nights}
+                onChangeRoom={() => setSelected(null)}
+              />
+            </div>
+          </section>
+        )}
+      </main>
+
+      {detail && offers && (
+        <RoomDetailDialog room={detail} nights={offers.nights} onClose={() => setDetail(null)} onBook={chooseRoom} />
       )}
-    </main>
+    </div>
+  );
+}
+
+/** Placeholder cards while the first search for a set of dates loads. */
+function LoadingRooms() {
+  return (
+    <div role="status" aria-busy="true" className="space-y-4">
+      <p className="text-slate-700">Checking availability…</p>
+      {[0, 1, 2].map((i) => (
+        <div key={i} aria-hidden="true" className="h-52 animate-pulse rounded-2xl bg-slate-200" />
+      ))}
+    </div>
   );
 }
