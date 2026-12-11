@@ -15,6 +15,7 @@ import com.creditcard.transaction.service.CardInputChecks;
 import com.creditcard.transaction.service.CardValidationService;
 import com.creditcard.transaction.service.IdempotencyKeyService;
 import com.creditcard.transaction.service.TransactionService;
+import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 import net.devh.boot.grpc.server.service.GrpcService;
@@ -31,6 +32,15 @@ public class TransactionGrpcService extends TransactionServiceGrpc.TransactionSe
     static final int MAX_IDEMPOTENCY_KEY_LENGTH = 255;
 
     private static final Logger log = LoggerFactory.getLogger(TransactionGrpcService.class);
+
+    /**
+     * Trailer the gateway reads to tell "Mastercard Account Validation could not answer" (503, and it must not count
+     * against transaction-service's circuit breaker) apart from transaction-service itself being unavailable.
+     * The gateway declares the same two strings; keep them in step.
+     */
+    static final Metadata.Key<String> REJECT_REASON =
+            Metadata.Key.of("x-reject-reason", Metadata.ASCII_STRING_MARSHALLER);
+    static final String CARD_VALIDATION_UNAVAILABLE = "CARD_VALIDATION_UNAVAILABLE";
 
     private final TransactionService transactionService;
     private final CardValidationService cardValidationService;
@@ -120,6 +130,36 @@ public class TransactionGrpcService extends TransactionServiceGrpc.TransactionSe
             return;
         }
 
+        // Mastercard Account Validation, for Mastercard cards only and only when switched on (a Visa, or the switch
+        // being off, is "not checked" and goes straight on). It runs before the card is tokenized or stored, and it
+        // never approves on an unknown answer.
+        String cardValidationReference = null;
+        try {
+            Optional<CardValidationService.Outcome> verdict = cardValidationService.verifyForPayment(
+                    request.getCardNumber(), request.getCardExpiry(), request.getCvv(), request.getCardholderName());
+            if (verdict.isPresent()) {
+                if (verdict.get().status() == CardValidationService.Status.NOT_MATCHED) {
+                    // The gateway answers 402. Fixed text: nothing about the card goes back, and nothing is stored.
+                    responseObserver.onError(Status.FAILED_PRECONDITION
+                            .withDescription("Card could not be verified with Mastercard. Check the card details or use another card.")
+                            .asRuntimeException());
+                    return;
+                }
+                cardValidationReference = verdict.get().referenceId();
+            }
+        } catch (AccountValidationUnavailableException e) {
+            // Already logged with our reference and Mastercard's correlation id by CardValidationService.
+            Metadata trailers = new Metadata();
+            trailers.put(REJECT_REASON, CARD_VALIDATION_UNAVAILABLE);
+            responseObserver.onError(Status.UNAVAILABLE
+                    .withDescription("Card validation is temporarily unavailable. Please retry shortly.")
+                    .asRuntimeException(trailers));
+            return;
+        } catch (IllegalArgumentException e) {
+            responseObserver.onError(Status.INVALID_ARGUMENT.withDescription(e.getMessage()).asRuntimeException());
+            return;
+        }
+
         try {
             BigDecimal amount = new BigDecimal(request.getAmount());
             IdempotencyKeyService.StoredResult result = transactionService.initiateTransaction(
@@ -128,7 +168,8 @@ public class TransactionGrpcService extends TransactionServiceGrpc.TransactionSe
                     request.getCardholderName(),
                     amount,
                     request.getCurrencyCode(),
-                    request.getMerchantId()
+                    request.getMerchantId(),
+                    cardValidationReference
             );
 
             responseObserver.onNext(InitiateTransactionResponse.newBuilder()

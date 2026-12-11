@@ -82,6 +82,33 @@ class TransactionServiceTest {
     }
 
     @Test
+    void storesTheCardValidationReferenceAndNothingElseAboutTheCheck() {
+        when(tokenizationService.tokenize(any()))
+                .thenReturn(new TokenResult("vault:v1:token", "****-****-****-9913"));
+        when(transactionRepository.save(any())).thenReturn(buildSavedTransaction());
+
+        transactionService.initiateTransaction("5102589999999913", "Jane Candy-Smith", new BigDecimal("10.00"), "USD",
+                "merchant-001", "AVM_0123456789abcdef");
+
+        ArgumentCaptor<Transaction> captor = ArgumentCaptor.forClass(Transaction.class);
+        verify(transactionRepository).save(captor.capture());
+        assertThat(captor.getValue().getCardValidationReference()).isEqualTo("AVM_0123456789abcdef");
+    }
+
+    @Test
+    void theCardValidationReferenceIsNullWhenTheCardWasNotChecked() {
+        when(tokenizationService.tokenize(any()))
+                .thenReturn(new TokenResult("vault:v1:token", "****-****-****-1111"));
+        when(transactionRepository.save(any())).thenReturn(buildSavedTransaction());
+
+        transactionService.initiateTransaction("4111111111111111", "Jane Doe", new BigDecimal("10.00"), "USD", "merchant-001");
+
+        ArgumentCaptor<Transaction> captor = ArgumentCaptor.forClass(Transaction.class);
+        verify(transactionRepository).save(captor.capture());
+        assertThat(captor.getValue().getCardValidationReference()).isNull();
+    }
+
+    @Test
     void shouldSetMerchantIdNullWhenBlank() {
         when(tokenizationService.tokenize(any()))
                 .thenReturn(new TokenResult("vault:v1:token", "****-****-****-0001"));
