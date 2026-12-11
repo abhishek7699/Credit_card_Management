@@ -120,6 +120,12 @@ class RouteConfigTest {
     }
 
     @Test
+    void reportingDashboardRouteExists() {
+        List<String> ids = allRoutes().stream().map(Route::getId).toList();
+        assertThat(ids).contains("reporting-dashboard");
+    }
+
+    @Test
     void publicAvailabilityAndBookingRoutesExist() {
         List<String> ids = allRoutes().stream().map(Route::getId).toList();
         assertThat(ids).contains("public-availability", "public-booking");

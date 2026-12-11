@@ -17,6 +17,14 @@ spring:
   flyway:
     enabled: false
 
+# The dashboard reads booking tables through a separate read-only database user (reporting_ro, granted SELECT on
+# those tables only by booking-service's V17 migration). Blank url = not configured: the dashboard answers 503.
+reporting:
+  booking-db:
+    url: ${REPORTING_BOOKING_DB_URL:}
+    username: ${REPORTING_BOOKING_DB_USERNAME:reporting_ro}
+    password: ${REPORTING_BOOKING_DB_PASSWORD:}
+
 server:
   port: 8086
 

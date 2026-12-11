@@ -204,6 +204,35 @@ class SecurityConfigTest {
                 .expectStatus().isNotFound(); // not 401/403
     }
 
+    private static final String DASHBOARD_URI = "/api/v1/reports/dashboard?from=2026-12-01&to=2026-12-02";
+
+    @Test
+    void frontDeskToken_getDashboard_returns403() {
+        webClient.mutateWith(mockJwt().authorities(() -> "ROLE_FRONT_DESK"))
+                .get().uri(DASHBOARD_URI).exchange().expectStatus().isForbidden();
+    }
+
+    @Test
+    void housekeepingSupportAndMerchantTokens_getDashboard_return403() {
+        for (String role : new String[] {"ROLE_HOUSEKEEPING", "ROLE_SUPPORT", "ROLE_MERCHANT"}) {
+            webClient.mutateWith(mockJwt().authorities(() -> role).jwt(j -> j.claim("merchantId", "m-001")))
+                    .get().uri(DASHBOARD_URI).exchange().expectStatus().isForbidden();
+        }
+    }
+
+    @Test
+    void noToken_getDashboard_returns401() {
+        webClient.get().uri(DASHBOARD_URI).exchange().expectStatus().isUnauthorized();
+    }
+
+    @Test
+    void adminToken_getDashboard_notForbidden() {
+        webClient.mutateWith(mockJwt().authorities(() -> "ROLE_ADMIN"))
+                .get().uri(DASHBOARD_URI)
+                .exchange()
+                .expectStatus().value(s -> org.assertj.core.api.Assertions.assertThat(s).isNotIn(401, 403));
+    }
+
     private static final String BILL_URI = "/api/v1/bookings/00000000-0000-0000-0000-000000000000/bill";
 
     @Test

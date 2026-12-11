@@ -58,3 +58,31 @@ test('Sign out ends the session and shows the login screen again', async () => {
 
   expect(await screen.findByText(/staff sign in/i)).toBeInTheDocument();
 });
+
+test('ADMIN can open the dashboard from the nav', async () => {
+  server.use(
+    http.get('*/api/v1/rooms/board', () => HttpResponse.json([])),
+    http.get('*/api/v1/reports/dashboard', () => HttpResponse.json({
+      from: '2026-12-01', to: '2026-12-02', currency: 'USD', expenditureLabel: 'Processing fees',
+      guestCount: 1, salesCount: 1, revenueExclTax: 10, taxCollected: 1, revenueInclTax: 11, expenditure: 0, netSales: 10, daily: [],
+    })),
+  );
+  store.dispatch(login({ role: 'ADMIN', token: 'tok-app-admin' }));
+
+  renderAt('/staff');
+  await userEvent.click(await screen.findByRole('link', { name: 'Dashboard' }));
+
+  expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
+  expect(await screen.findByRole('list', { name: 'Key figures' })).toBeInTheDocument();
+});
+
+test.each(['FRONT_DESK', 'HOUSEKEEPING'] as const)('%s who opens /staff/dashboard is sent back to the room board', async (role) => {
+  server.use(http.get('*/api/v1/rooms/board', () => HttpResponse.json([])));
+  store.dispatch(login({ role, token: 'tok-app-other' }));
+
+  renderAt('/staff/dashboard');
+
+  expect(await screen.findByRole('heading', { name: 'Room Board' })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Dashboard' })).not.toBeInTheDocument();
+});
+

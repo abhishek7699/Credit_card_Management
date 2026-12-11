@@ -36,6 +36,9 @@ class ReportingControllerTest {
     @MockBean
     private ReportingService reportingService;
 
+    @MockBean
+    private com.creditcard.reporting.dashboard.DashboardService dashboardService;
+
     // ── GET /internal/reporting/transactions ───────────────────────────────────
 
     @Test
@@ -212,5 +215,59 @@ class ReportingControllerTest {
         mockMvc.perform(get("/internal/reporting/settlements/batch-001/merchants/ghost"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error", containsString("ghost")));
+    }
+
+    // ── GET /internal/reporting/dashboard ──────────────────────────────────────
+
+    @Test
+    void getDashboard_returnsTheFiguresAsNumbers() throws Exception {
+        LocalDate from = LocalDate.of(2026, 12, 1);
+        LocalDate to = LocalDate.of(2026, 12, 2);
+        when(dashboardService.dashboard(from, to)).thenReturn(new com.creditcard.reporting.dashboard.DashboardResponse(
+                from, to, "USD", "Processing fees", 2, 1, new BigDecimal("100.00"), new BigDecimal("12.00"),
+                new BigDecimal("112.00"), new BigDecimal("3.00"), new BigDecimal("97.00"),
+                List.of(new com.creditcard.reporting.dashboard.DashboardResponse.Day(from, 2, 1,
+                        new BigDecimal("100.00"), new BigDecimal("12.00"), new BigDecimal("112.00"),
+                        new BigDecimal("3.00"), new BigDecimal("97.00")))));
+
+        mockMvc.perform(get("/internal/reporting/dashboard").param("from", "2026-12-01").param("to", "2026-12-02"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.guestCount").value(2))
+                .andExpect(jsonPath("$.salesCount").value(1))
+                .andExpect(jsonPath("$.revenueExclTax").value(100.00))
+                .andExpect(jsonPath("$.taxCollected").value(12.00))
+                .andExpect(jsonPath("$.revenueInclTax").value(112.00))
+                .andExpect(jsonPath("$.expenditure").value(3.00))
+                .andExpect(jsonPath("$.expenditureLabel").value("Processing fees"))
+                .andExpect(jsonPath("$.netSales").value(97.00))
+                .andExpect(jsonPath("$.daily[0].date").value("2026-12-01"));
+    }
+
+    @Test
+    void getDashboard_invalidRange_returns400WithTheMessage() throws Exception {
+        when(dashboardService.dashboard(any(), any()))
+                .thenThrow(new com.creditcard.reporting.exception.InvalidDateRangeException("The date range can be at most 366 days"));
+
+        mockMvc.perform(get("/internal/reporting/dashboard").param("from", "2026-01-01").param("to", "2028-01-01"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("The date range can be at most 366 days"));
+    }
+
+    @Test
+    void getDashboard_missingOrMalformedDates_return400() throws Exception {
+        mockMvc.perform(get("/internal/reporting/dashboard").param("from", "2026-12-01"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/internal/reporting/dashboard").param("from", "yesterday").param("to", "2026-12-02"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void getDashboard_bookingDataUnavailable_returns503() throws Exception {
+        when(dashboardService.dashboard(any(), any()))
+                .thenThrow(new com.creditcard.reporting.dashboard.DashboardUnavailableException("Booking data is not available right now"));
+
+        mockMvc.perform(get("/internal/reporting/dashboard").param("from", "2026-12-01").param("to", "2026-12-02"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error").value("Booking data is not available right now"));
     }
 }

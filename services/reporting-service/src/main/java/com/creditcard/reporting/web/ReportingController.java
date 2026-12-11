@@ -1,5 +1,7 @@
 package com.creditcard.reporting.web;
 
+import com.creditcard.reporting.dashboard.DashboardResponse;
+import com.creditcard.reporting.dashboard.DashboardService;
 import com.creditcard.reporting.service.ReportingService;
 import com.creditcard.reporting.web.dto.*;
 import jakarta.validation.constraints.Max;
@@ -20,9 +22,11 @@ import java.time.LocalDate;
 public class ReportingController {
 
     private final ReportingService reportingService;
+    private final DashboardService dashboardService;
 
-    public ReportingController(ReportingService reportingService) {
+    public ReportingController(ReportingService reportingService, DashboardService dashboardService) {
         this.reportingService = reportingService;
+        this.dashboardService = dashboardService;
     }
 
     // ── US1: Transaction History ───────────────────────────────────────────────
@@ -72,6 +76,15 @@ public class ReportingController {
         LocalDate effectiveFrom = (from != null) ? from : effectiveTo.minusDays(30);
         return ResponseEntity.ok(reportingService.getAllMerchantsSummary(
                 effectiveFrom, effectiveTo, PageRequest.of(page, size)));
+    }
+
+    // ── Admin dashboard (the gateway allows ADMIN only) ────────────────────────
+
+    @GetMapping("/dashboard")
+    public ResponseEntity<DashboardResponse> getDashboard(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return ResponseEntity.ok(dashboardService.dashboard(from, to));
     }
 
     // ── US3: Settlement Reports ────────────────────────────────────────────────

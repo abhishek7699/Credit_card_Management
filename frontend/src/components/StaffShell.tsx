@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { NavLink } from 'react-router-dom';
-import { useAppDispatch } from '../store';
+import { useAppDispatch, useAppSelector } from '../store';
 import { logout } from '../features/staff-session/staffSessionSlice';
 import { btnGhost } from './ui';
 
@@ -10,10 +10,11 @@ interface StaffShellProps {
   children: ReactNode;
 }
 
-/** The only chrome /staff has: an app name header, the one working nav link
- *  (Room Board), and sign-out. Sidebar controls are full-height touch targets. */
+/** The only chrome /staff has: an app name header, the working nav links
+ *  (Room Board, and Dashboard for ADMIN only), and sign-out. Sidebar controls are full-height touch targets. */
 export function StaffShell({ children }: StaffShellProps) {
   const dispatch = useAppDispatch();
+  const role = useAppSelector((state) => state.staffSession.role);
 
   return (
     <div className="flex h-screen overflow-hidden bg-gray-50">
@@ -35,6 +36,16 @@ export function StaffShell({ children }: StaffShellProps) {
           >
             Room Board
           </NavLink>
+          {role === 'ADMIN' && (
+            <NavLink
+              to="/staff/dashboard"
+              className={({ isActive }) =>
+                `${btnGhost} w-full font-medium ${isActive ? 'bg-indigo-50 text-indigo-700' : ''}`
+              }
+            >
+              Dashboard
+            </NavLink>
+          )}
         </nav>
 
         <div className="border-t border-gray-200 p-3">

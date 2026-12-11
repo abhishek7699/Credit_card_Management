@@ -258,6 +258,8 @@ services:
         condition: service_healthy
       settlement-service:
         condition: service_started
+      booking-service:
+        condition: service_started
     ports:
       - "8086:8086"
       - "8091:8091"
@@ -267,6 +269,8 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://cockroachdb:26257/defaultdb?sslmode=disable&currentSchema=settlement_service
       SPRING_DATASOURCE_USERNAME: ${DB_USERNAME}
       SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+      # Admin dashboard: booking tables, read-only, as the reporting_ro user that booking-service's V17 migration creates.
+      REPORTING_BOOKING_DB_URL: jdbc:postgresql://cockroachdb:26257/defaultdb?sslmode=disable&currentSchema=booking_service
 
   booking-service:
     build:

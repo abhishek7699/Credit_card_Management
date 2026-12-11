@@ -65,6 +65,9 @@ public class SecurityConfig {
                                 .hasAnyRole("MERCHANT", "ADMIN")
                         .pathMatchers(HttpMethod.GET, "/api/v1/transactions/**")
                                 .authenticated()
+                        // Admin dashboard — ADMIN only (front desk, housekeeping, support, merchants get 403)
+                        .pathMatchers(HttpMethod.GET, "/api/v1/reports/dashboard")
+                                .hasRole("ADMIN")
                         // Reporting — admin/support only for sensitive routes
                         .pathMatchers(HttpMethod.GET, "/api/v1/reporting/merchants/summary")
                                 .hasAnyRole("ADMIN", "SUPPORT")
