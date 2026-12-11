@@ -43,6 +43,8 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class CheckoutPaymentLedgerTest {
 
+    private static final Bill BILL = new Bill(java.util.List.of(), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+
     @Mock
     private BookingRepository bookingRepository;
     @Mock
@@ -62,9 +64,10 @@ class CheckoutPaymentLedgerTest {
 
     @BeforeEach
     void setUp() {
-        ledger = new CheckoutPaymentLedger(bookingRepository, roomRepository, attempts, unmatched);
+        ledger = new CheckoutPaymentLedger(bookingRepository, roomRepository, attempts, unmatched, org.mockito.Mockito.mock(BillStore.class));
         bookingService = new BookingService(bookingRepository, roomRepository, null, processedEvents, null,
-                attempts, null, null, ledger, "HOTEL-001", new GuestIdentityPolicy(18));
+                attempts, null, null, ledger, "HOTEL-001", new GuestIdentityPolicy(18),
+                new BillCalculator(new BillingProperties()), org.mockito.Mockito.mock(BillStore.class));
         bookingId = UUID.randomUUID();
         roomId = UUID.randomUUID();
     }
@@ -260,7 +263,7 @@ class CheckoutPaymentLedgerTest {
                 .thenReturn(1);
         when(attempts.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        CheckoutPaymentAttempt saved = ledger.begin(bookingId, new BigDecimal("24.50"));
+        CheckoutPaymentAttempt saved = ledger.begin(bookingId, new BigDecimal("24.50"), BILL);
 
         assertThat(saved.getStatus()).isEqualTo(CheckoutAttemptStatus.PENDING);
         assertThat(saved.getAmount()).isEqualByComparingTo("24.50");
@@ -272,7 +275,7 @@ class CheckoutPaymentLedgerTest {
         when(bookingRepository.updateStatusIfCurrent(bookingId, BookingStatus.CHECKOUT_PENDING, BookingStatus.CHECKED_IN))
                 .thenReturn(0);
 
-        assertThatThrownBy(() -> ledger.begin(bookingId, BigDecimal.TEN))
+        assertThatThrownBy(() -> ledger.begin(bookingId, BigDecimal.TEN, BILL))
                 .isInstanceOf(InvalidBookingStateException.class);
         verify(attempts, never()).save(any());
     }
@@ -283,7 +286,7 @@ class CheckoutPaymentLedgerTest {
         when(bookingRepository.updateStatusIfCurrent(bookingId, BookingStatus.CHECKED_OUT, BookingStatus.CHECKED_IN))
                 .thenReturn(1);
 
-        ledger.completeWithNoBalance(booking);
+        ledger.completeWithNoBalance(booking, BILL);
 
         verify(roomRepository).setStatus(roomId, RoomStatus.DIRTY);
     }
@@ -294,7 +297,7 @@ class CheckoutPaymentLedgerTest {
         when(bookingRepository.updateStatusIfCurrent(bookingId, BookingStatus.CHECKED_OUT, BookingStatus.CHECKED_IN))
                 .thenReturn(0);
 
-        assertThatThrownBy(() -> ledger.completeWithNoBalance(booking))
+        assertThatThrownBy(() -> ledger.completeWithNoBalance(booking, BILL))
                 .isInstanceOf(InvalidBookingStateException.class);
         verify(roomRepository, never()).setStatus(any(), any());
     }

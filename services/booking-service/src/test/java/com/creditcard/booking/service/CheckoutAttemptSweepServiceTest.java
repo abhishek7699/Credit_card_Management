@@ -77,7 +77,7 @@ class CheckoutAttemptSweepServiceTest {
         server = InProcessServerBuilder.forName(name).directExecutor().addService(transactionService).build().start();
         channel = InProcessChannelBuilder.forName(name).directExecutor().build();
         CheckoutPaymentLedger ledger = new CheckoutPaymentLedger(bookingRepository, roomRepository,
-                checkoutPaymentAttemptRepository, unmatchedPaymentOutcomeRepository);
+                checkoutPaymentAttemptRepository, unmatchedPaymentOutcomeRepository, org.mockito.Mockito.mock(BillStore.class));
         service = new CheckoutAttemptSweepService(checkoutPaymentAttemptRepository, bookingService, ledger,
                 TransactionServiceGrpc.newBlockingStub(channel), meterRegistry, 10L, Duration.ofHours(1));
     }

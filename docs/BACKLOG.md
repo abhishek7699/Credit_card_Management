@@ -162,3 +162,11 @@ These were named up front as out of scope for every layer until explicitly start
 - **Older bookings have a placeholder last name**: a one-word legacy name (for example "Cher") became first name "Cher", last name "-", and old rows have no ID or date of birth.
 - **Staff cannot edit a booking's identity details after it is made**: there is no booking-edit API yet.
 - **The role check reads the gateway's `X-User-Role` header**: booking-service trusts it, so it must stay reachable only through the gateway.
+
+## Checkout bill: taxes and cost codes
+
+- **Extras (minibar, room service, laundry) are untaxed**: the brief lists only ROOM, SVC and the two taxes, so extras appear as `EXTRA_<type>` lines with no tax and no cost-code configuration. Say if they should carry tax.
+- **Stays checked out before V16 have no stored bill**: `GET /bookings/{id}/bill` returns 404 for them, and they show no balance.
+- **The room board's "balance due" flag still uses room + extras, without tax**: it only decides whether the flag is on, and the tax can only make a real balance larger. The checkout screen and the charge use the full bill.
+- **Pre-rework "legacy" bookings (room paid at booking) now owe the service fee and taxes on that room at checkout**, since those were never charged.
+- **Bill lines are read by reporting later** (`checkout_bills`, `checkout_bill_lines`, `is_tax`); nothing reads them yet.

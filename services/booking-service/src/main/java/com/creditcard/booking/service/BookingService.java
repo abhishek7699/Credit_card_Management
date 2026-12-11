@@ -1,5 +1,6 @@
 package com.creditcard.booking.service;
 
+import com.creditcard.booking.controller.dto.BillResponse;
 import com.creditcard.booking.controller.dto.BookingRequest;
 import com.creditcard.booking.controller.dto.CardDetails;
 import com.creditcard.booking.controller.dto.ChargeRequest;
@@ -12,6 +13,7 @@ import com.creditcard.booking.domain.CheckoutAttemptStatus;
 import com.creditcard.booking.domain.CheckoutPaymentAttempt;
 import com.creditcard.booking.domain.Room;
 import com.creditcard.booking.domain.RoomStatus;
+import com.creditcard.booking.exception.BillNotFoundException;
 import com.creditcard.booking.exception.BookingNotFoundException;
 import com.creditcard.booking.exception.CardRequiredException;
 import com.creditcard.booking.exception.InvalidBookingStateException;
@@ -82,6 +84,8 @@ public class BookingService {
     private final CheckoutPaymentLedger checkoutPaymentLedger;
     private final String merchantId;
     private final GuestIdentityPolicy guestIdentityPolicy;
+    private final BillCalculator billCalculator;
+    private final BillStore billStore;
 
     public BookingService(BookingRepository bookingRepository,
                            RoomRepository roomRepository,
@@ -93,7 +97,9 @@ public class BookingService {
                            IdempotencyKeyService idempotencyKeyService,
                            CheckoutPaymentLedger checkoutPaymentLedger,
                            @Value("${booking.merchant-id}") String merchantId,
-                           GuestIdentityPolicy guestIdentityPolicy) {
+                           GuestIdentityPolicy guestIdentityPolicy,
+                           BillCalculator billCalculator,
+                           BillStore billStore) {
         this.bookingRepository = bookingRepository;
         this.roomRepository = roomRepository;
         this.bookingRoomNightRepository = bookingRoomNightRepository;
@@ -105,6 +111,8 @@ public class BookingService {
         this.checkoutPaymentLedger = checkoutPaymentLedger;
         this.merchantId = merchantId;
         this.guestIdentityPolicy = guestIdentityPolicy;
+        this.billCalculator = billCalculator;
+        this.billStore = billStore;
     }
 
     /**
@@ -230,31 +238,54 @@ public class BookingService {
     }
 
     /**
-     * FR-004, data-model.md's balance formula: room cost (the rate-locked
-     * {@code roomChargeAmount}, set once at booking creation and never recomputed from
-     * the room's current rate — research.md §2) + charges - the amount already paid at
-     * booking under the pre-rework model, if any (FR-021; only non-zero for a legacy
-     * booking whose {@code legacyRoomPaymentTransactionId} is non-null, research.md §2/
-     * §8 — the same figure is added and subtracted, so it's never charged twice) -
-     * whatever's already been paid at checkout.
+     * What is still to be paid: the bill's grand total (room, service fee, extras and taxes, all worked
+     * out by {@link BillCalculator}) less what a legacy booking already paid for its room at booking time
+     * (FR-021) and what was already paid at checkout. The room cost is the rate-locked
+     * {@code roomChargeAmount} set once at booking creation, never recomputed from the room's current rate
+     * (research.md §2). A stay checked out under an older version has no stored bill and nothing to pay.
      */
     public BigDecimal getBalanceDue(Booking booking) {
-        // The rate-locked quote set once at booking creation (#createConfirmedBooking)
-        // — read directly, never recomputed from the room's current rate (research.md
-        // §2), so a room-rate change after booking never moves an already-confirmed
-        // booking's balance.
-        BigDecimal roomCharge = booking.getRoomChargeAmount();
-        BigDecimal chargesTotal = chargeRepository.findByBookingIdOrderByCreatedAtAsc(booking.getId()).stream()
-                .map(Charge::getAmount)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        Optional<Bill> bill = billFor(booking);
+        if (bill.isEmpty()) {
+            return BigDecimal.ZERO;
+        }
+        return balanceDue(booking, bill.get());
+    }
+
+    private BigDecimal balanceDue(Booking booking, Bill bill) {
         BigDecimal legacyPaidAmount = booking.getLegacyRoomPaymentTransactionId() != null
-                ? roomCharge
+                ? booking.getRoomChargeAmount()
                 : BigDecimal.ZERO;
         BigDecimal paidAtCheckout = checkoutPaymentAttemptRepository
                 .findByBookingIdInAndStatusIn(List.of(booking.getId()), PAID_CHECKOUT_STATUSES).stream()
                 .map(CheckoutPaymentAttempt::getAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        return roomCharge.add(chargesTotal).subtract(legacyPaidAmount).subtract(paidAtCheckout);
+        return bill.grandTotal().subtract(legacyPaidAmount).subtract(paidAtCheckout);
+    }
+
+    /** The bill as it stands: the stored one once the stay is checked out (empty if it was checked out before
+     *  bills were stored), otherwise worked out now from the room charge and the extras so far. */
+    private Optional<Bill> billFor(Booking booking) {
+        if (booking.getStatus() == BookingStatus.CHECKED_OUT) {
+            return billStore.findPaidBill(booking.getId());
+        }
+        return Optional.of(currentBill(booking));
+    }
+
+    private Bill currentBill(Booking booking) {
+        return billCalculator.calculate(booking.getRoomChargeAmount(),
+                chargeRepository.findByBookingIdOrderByCreatedAtAsc(booking.getId()));
+    }
+
+    /** The itemized bill shown on the checkout payment screen, with the balance still due. */
+    public BillResponse getBill(UUID bookingId) {
+        Booking booking = getById(bookingId);
+        Bill bill = billFor(booking).orElseThrow(() -> new BillNotFoundException(bookingId));
+        List<BillResponse.Line> lines = bill.lines().stream()
+                .map(l -> new BillResponse.Line(l.costCode(), l.description(), l.amount(), l.tax()))
+                .toList();
+        return new BillResponse(bookingId, CURRENCY_CODE, lines, bill.subtotal(), bill.totalTax(),
+                bill.grandTotal(), balanceDue(booking, bill));
     }
 
     /**
@@ -305,16 +336,18 @@ public class BookingService {
                     "booking must be CHECKED_IN to check out (current: " + booking.getStatus() + ")");
         }
 
-        BigDecimal balanceDue = getBalanceDue(booking);
+        // The grand total (tax included) is what is charged; the same bill is stored with the attempt.
+        Bill bill = currentBill(booking);
+        BigDecimal balanceDue = balanceDue(booking, bill);
         if (balanceDue.compareTo(BigDecimal.ZERO) <= 0) {
-            checkoutPaymentLedger.completeWithNoBalance(booking);
+            checkoutPaymentLedger.completeWithNoBalance(booking, bill);
             return getById(bookingId);
         }
         if (card == null) {
             throw new CardRequiredException(bookingId, balanceDue);
         }
 
-        CheckoutPaymentAttempt attempt = checkoutPaymentLedger.begin(bookingId, balanceDue);
+        CheckoutPaymentAttempt attempt = checkoutPaymentLedger.begin(bookingId, balanceDue, bill);
         Optional<String> transactionId = initiateWithRetry(attempt, card);
         if (transactionId.isPresent()) {
             checkoutPaymentLedger.linkTransaction(attempt.getId(), transactionId.get());

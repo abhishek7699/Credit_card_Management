@@ -172,8 +172,16 @@ class CheckoutPaymentFlowIT {
     @Autowired
     private ProcessedEventRepository processedEventRepository;
 
+    @Autowired
+    private com.creditcard.booking.repository.CheckoutBillLineRepository billLineRepository;
+
+    @Autowired
+    private com.creditcard.booking.repository.CheckoutBillRepository billRepository;
+
     @AfterEach
     void tearDown() {
+        billLineRepository.deleteAll();
+        billRepository.deleteAll();
         processedEventRepository.deleteAll();
         checkoutPaymentAttemptRepository.deleteAll();
         chargeRepository.deleteAll();
@@ -204,7 +212,7 @@ class CheckoutPaymentFlowIT {
         booking.setCheckOut(LocalDate.of(2026, 12, 3));
         booking.setStatus(BookingStatus.CHECKED_IN);
         booking.setLegacyRoomPaymentTransactionId("txn-room-charge-" + UUID.randomUUID());
-        booking.setRoomChargeAmount(new BigDecimal("200.00"));
+        booking.setRoomChargeAmount(BigDecimal.ZERO);
         return bookingRepository.save(booking);
     }
 
@@ -244,6 +252,56 @@ class CheckoutPaymentFlowIT {
                 assertThat(bookingRepository.findById(booking.getId()).orElseThrow().getStatus())
                         .isEqualTo(BookingStatus.CHECKED_OUT));
         assertThat(roomRepository.findById(room.getId()).orElseThrow().getStatus()).isEqualTo(RoomStatus.DIRTY);
+    }
+
+    /** A normal (non-legacy) stay against a real database: the bill is stored with the attempt, its grand total is
+     *  exactly the amount the attempt charges, the endpoint's bill shows the same, and it survives the payment. */
+    @Test
+    void checkout_storesTheItemizedBill_andTheChargedAmountIsItsGrandTotal() throws Exception {
+        Room room = seedRoom();
+        Booking booking = new Booking();
+        booking.setRoomId(room.getId());
+        booking.setFirstName("Jane");
+        booking.setLastName("Doe");
+        booking.setGuestPhone("+1-555-0100");
+        booking.setCheckIn(LocalDate.of(2026, 12, 1));
+        booking.setCheckOut(LocalDate.of(2026, 12, 3));
+        booking.setStatus(BookingStatus.CHECKED_IN);
+        booking.setRoomChargeAmount(new BigDecimal("238.00"));
+        booking = bookingRepository.save(booking);
+        bookingService.addCharge(booking.getId(),
+                new ChargeRequest(ChargeType.MINIBAR, "Minibar", new BigDecimal("24.50")));
+
+        var preview = bookingService.getBill(booking.getId());
+        assertThat(preview.grandTotal()).isEqualByComparingTo("296.11");
+        assertThat(preview.balanceDue()).isEqualByComparingTo("296.11");
+
+        bookingService.checkOut(booking.getId(), new CardDetails("4111111111111111", "12/30", "123", "Jane Doe"));
+        CheckoutPaymentAttempt attempt = checkoutPaymentAttemptRepository
+                .findByBookingIdInAndStatusIn(List.of(booking.getId()), List.of(CheckoutAttemptStatus.PENDING)).get(0);
+
+        var storedHeader = billRepository.findAll().stream()
+                .filter(b -> attempt.getId().equals(b.getAttemptId())).findFirst().orElseThrow();
+        var storedLines = billLineRepository.findByBillIdOrderByPositionAsc(storedHeader.getId());
+        assertThat(attempt.getAmount()).isEqualByComparingTo(storedHeader.getGrandTotal());
+        assertThat(attempt.getAmount()).isEqualByComparingTo("296.11");
+        assertThat(storedLines).extracting(l -> l.getCostCode())
+                .containsExactly("ROOM", "SVC", "EXTRA_MINIBAR", "TAX_SALES", "TAX_OCC");
+        assertThat(storedLines.stream().map(l -> l.getAmount()).reduce(BigDecimal.ZERO, BigDecimal::add))
+                .isEqualByComparingTo(storedHeader.getGrandTotal());
+        assertThat(storedLines.stream().filter(l -> l.isTax()).map(l -> l.getAmount()).reduce(BigDecimal.ZERO, BigDecimal::add))
+                .isEqualByComparingTo(storedHeader.getTotalTax());
+
+        final UUID bookingId = booking.getId();
+        sendOutcome(attempt.getTransactionId(), "AUTHORIZED");
+        await().atMost(10, TimeUnit.SECONDS).untilAsserted(() ->
+                assertThat(bookingRepository.findById(bookingId).orElseThrow().getStatus()).isEqualTo(BookingStatus.CHECKED_OUT));
+
+        // Paid: the endpoint now returns the stored bill, nothing is left to pay.
+        var paid = bookingService.getBill(bookingId);
+        assertThat(paid.grandTotal()).isEqualByComparingTo("296.11");
+        assertThat(paid.lines()).hasSize(5);
+        assertThat(paid.balanceDue()).isEqualByComparingTo("0.00");
     }
 
     @Test

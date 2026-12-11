@@ -69,6 +69,30 @@ grpc:
 idempotency:
   ttl: PT24H
 
+# Charge lines on a guest's bill, each with a cost code and a rate. Overridable by environment variable.
+#   ROOM       the room charge (nights x rate), taxable
+#   SVC        service fee: rate x room charge
+#   TAX_SALES  sales tax: rate x (room charge + service fee)
+#   TAX_OCC    occupancy tax: rate x room charge
+# Every line is rounded HALF_UP to 2 decimals on its own. Extras added during the stay (minibar etc.) are
+# listed untaxed under EXTRA_<type>.
+billing:
+  room:
+    code: ${BILLING_ROOM_CODE:ROOM}
+    description: Room charge
+  service-fee:
+    code: ${BILLING_SERVICE_FEE_CODE:SVC}
+    description: Service fee
+    rate: ${BILLING_SERVICE_FEE_RATE:0.02}
+  sales-tax:
+    code: ${BILLING_SALES_TAX_CODE:TAX_SALES}
+    description: Sales tax
+    rate: ${BILLING_SALES_TAX_RATE:0.06}
+  occupancy-tax:
+    code: ${BILLING_OCCUPANCY_TAX_CODE:TAX_OCC}
+    description: Occupancy tax
+    rate: ${BILLING_OCCUPANCY_TAX_RATE:0.06}
+
 booking:
   # A guest on a booking must be at least this old. Enforced by the backend only.
   guest:

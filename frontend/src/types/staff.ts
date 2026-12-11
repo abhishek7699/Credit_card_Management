@@ -80,6 +80,25 @@ export interface Booking extends GuestDetails {
   balanceDue: number;
 }
 
+/** One line of a checkout bill. {@code tax} marks the tax lines. Amounts are decimal numbers worked out by the backend. */
+export interface BillLine {
+  costCode: string;
+  description: string;
+  amount: number;
+  tax: boolean;
+}
+
+/** The checkout bill exactly as the backend returns it: the frontend only displays these numbers. */
+export interface Bill {
+  bookingId: string;
+  currency: string;
+  lines: BillLine[];
+  subtotal: number;
+  totalTax: number;
+  grandTotal: number;
+  balanceDue: number;
+}
+
 export interface CardDetails {
   cardNumber: string;
   expiry: string;

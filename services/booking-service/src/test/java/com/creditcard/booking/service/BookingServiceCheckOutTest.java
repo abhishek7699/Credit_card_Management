@@ -117,16 +117,20 @@ class BookingServiceCheckOutTest {
                 ClientInterceptors.intercept(managedChannel, new IdempotencyKeyClientInterceptor()));
     }
 
+    /** The bill store the ledger writes the itemized bill to. */
+    private final BillStore ledgerBillStore = org.mockito.Mockito.mock(BillStore.class);
+
     private BookingService serviceWith(TransactionServiceGrpc.TransactionServiceBlockingStub stub) {
         CheckoutPaymentLedger ledger = new CheckoutPaymentLedger(bookingRepository, roomRepository,
-                checkoutPaymentAttemptRepository, unmatchedPaymentOutcomeRepository);
+                checkoutPaymentAttemptRepository, unmatchedPaymentOutcomeRepository, ledgerBillStore);
         return new BookingService(bookingRepository, roomRepository, bookingRoomNightRepository,
                 processedEventRepository, chargeRepository, checkoutPaymentAttemptRepository, stub,
-                idempotencyKeyService, ledger, "HOTEL-001", new GuestIdentityPolicy(18));
+                idempotencyKeyService, ledger, "HOTEL-001", new GuestIdentityPolicy(18),
+                new BillCalculator(new BillingProperties()), org.mockito.Mockito.mock(BillStore.class));
     }
 
-    /** {@code legacyRoomPaymentTransactionId} is set so the room cost cancels back out of the balance,
-     *  so the balance is exactly the charge amount these tests care about. */
+    /** {@code legacyRoomPaymentTransactionId} is set and the room cost is zero, so the balance is exactly
+     *  the charge amount these tests care about. */
     private static Booking checkedInBooking(UUID bookingId) {
         Booking booking = new Booking();
         ReflectionTestUtils.setField(booking, "id", bookingId);
@@ -138,12 +142,15 @@ class BookingServiceCheckOutTest {
         booking.setCheckOut(LocalDate.of(2026, 11, 3));
         booking.setStatus(BookingStatus.CHECKED_IN);
         booking.setLegacyRoomPaymentTransactionId("txn-legacy-checkout-test");
-        booking.setRoomChargeAmount(new BigDecimal("200.00"));
+        // No room cost, so the bill is just the extras the tests add: no service fee or tax on them.
+        booking.setRoomChargeAmount(BigDecimal.ZERO);
         return booking;
     }
 
     private static Charge charge(String amount) {
         Charge charge = new Charge();
+        charge.setType(com.creditcard.booking.domain.ChargeType.MINIBAR);
+        charge.setDescription("Minibar");
         charge.setAmount(new BigDecimal(amount));
         return charge;
     }
@@ -190,6 +197,45 @@ class BookingServiceCheckOutTest {
         assertThat(saved.value().getStatus()).isEqualTo(CheckoutAttemptStatus.PENDING);
         verify(checkoutPaymentAttemptRepository).linkTransactionIfAbsent(attemptId, "txn-checkout-success");
         assertThat(keysSeen).containsExactly(attemptId.toString());
+    }
+
+    /** The amount sent to the payment service, the amount on the attempt and the stored bill's grand total are one number. */
+    @Test
+    void theAmountCharged_isTheBillGrandTotal_andTheStoredBillMatchesIt() throws Exception {
+        UUID bookingId = UUID.randomUUID();
+        UUID attemptId = UUID.randomUUID();
+        java.util.concurrent.atomic.AtomicReference<String> sentToPayment = new java.util.concurrent.atomic.AtomicReference<>();
+        BookingService service = serviceWith(startFakeTransactionService(new TransactionServiceGrpc.TransactionServiceImplBase() {
+            @Override
+            public void initiateTransaction(InitiateTransactionRequest request,
+                                            StreamObserver<InitiateTransactionResponse> responseObserver) {
+                sentToPayment.set(request.getAmount());
+                responseObserver.onNext(InitiateTransactionResponse.newBuilder()
+                        .setTransactionId("txn-bill").setStatus("PENDING").build());
+                responseObserver.onCompleted();
+            }
+        }));
+        Booking booking = checkedInBooking(bookingId);
+        booking.setRoomChargeAmount(new BigDecimal("238.00"));           // 2 nights at 119.00
+        booking.setLegacyRoomPaymentTransactionId(null);                 // a normal stay: nothing was paid at booking
+        when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
+        when(chargeRepository.findByBookingIdOrderByCreatedAtAsc(bookingId)).thenReturn(List.of(charge("24.50")));
+        when(bookingRepository.updateStatusIfCurrent(bookingId, BookingStatus.CHECKOUT_PENDING, BookingStatus.CHECKED_IN))
+                .thenReturn(1);
+        assignAttemptId(attemptId);
+
+        service.checkOut(bookingId, CARD);
+
+        org.mockito.ArgumentCaptor<Bill> storedBill = org.mockito.ArgumentCaptor.forClass(Bill.class);
+        verify(ledgerBillStore).save(org.mockito.ArgumentMatchers.eq(bookingId), org.mockito.ArgumentMatchers.eq(attemptId),
+                storedBill.capture());
+        ArgumentCaptorHolder attempt = new ArgumentCaptorHolder();
+        verify(checkoutPaymentAttemptRepository, atLeastOnce()).save(attempt.capture());
+
+        assertThat(storedBill.getValue().grandTotal()).isEqualTo(new BigDecimal("296.11"));   // 238.00 + 4.76 + 24.50 + 28.85 tax
+        assertThat(attempt.value().getAmount()).isEqualByComparingTo(storedBill.getValue().grandTotal());
+        assertThat(new BigDecimal(sentToPayment.get())).isEqualByComparingTo(storedBill.getValue().grandTotal());
+        assertThat(sentToPayment.get()).isEqualTo("296.11");
     }
 
     @Test

@@ -70,8 +70,16 @@ class RoomStatusFlowIT {
     @Autowired
     private BookingRepository bookingRepository;
 
+    @Autowired
+    private com.creditcard.booking.repository.CheckoutBillLineRepository billLineRepository;
+
+    @Autowired
+    private com.creditcard.booking.repository.CheckoutBillRepository billRepository;
+
     @AfterEach
     void tearDown() {
+        billLineRepository.deleteAll();
+        billRepository.deleteAll();
         bookingRepository.deleteAll();
     }
 
@@ -139,7 +147,7 @@ class RoomStatusFlowIT {
         // succeeds -- this test is about the lifecycle transitions, not the balance
         // formula itself.
         booking.setLegacyRoomPaymentTransactionId("txn-lifecycle-it");
-        booking.setRoomChargeAmount(new BigDecimal("200.00"));
+        booking.setRoomChargeAmount(BigDecimal.ZERO);
         booking = bookingRepository.save(booking);
 
         // check-in -> booking CHECKED_IN, room OCCUPIED
