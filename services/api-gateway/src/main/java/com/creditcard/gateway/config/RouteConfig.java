@@ -246,6 +246,22 @@ public class RouteConfig {
                                         .setFallbackUri("forward:/fallback/booking")))
                         .uri(bookingServiceUrl))
 
+                // ── Booking: checkout bill (GET) ──────────────────────────────────────
+                // Falls through to SecurityConfig's broad FRONT_DESK/ADMIN rule for
+                // /api/v1/bookings/** (housekeeping does not see the bill). Each booking
+                // path needs its own route, or the gateway answers 404.
+                .route("booking-bill-get", r -> r
+                        .path("/api/v1/bookings/{id}/bill")
+                        .and().method(HttpMethod.GET)
+                        .filters(f -> f
+                                .requestRateLimiter(c -> c
+                                        .setRateLimiter(rateLimiter)
+                                        .setKeyResolver(keyResolver))
+                                .circuitBreaker(c -> c
+                                        .setName("booking-service-cb")
+                                        .setFallbackUri("forward:/fallback/booking")))
+                        .uri(bookingServiceUrl))
+
                 // ── Room board (GET) — layer 2b ───────────────────────────────────────
                 // /api/v1/rooms/board is a distinct literal path from room-search's
                 // /api/v1/rooms, so there's no route-matching ambiguity regardless of

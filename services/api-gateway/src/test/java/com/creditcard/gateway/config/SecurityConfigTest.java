@@ -204,6 +204,26 @@ class SecurityConfigTest {
                 .expectStatus().isNotFound(); // not 401/403
     }
 
+    private static final String BILL_URI = "/api/v1/bookings/00000000-0000-0000-0000-000000000000/bill";
+
+    @Test
+    void frontDeskAndAdmin_getBill_notForbidden() {
+        for (String role : new String[] {"ROLE_FRONT_DESK", "ROLE_ADMIN"}) {
+            webClient.mutateWith(mockJwt().authorities(() -> role))
+                    .get().uri(BILL_URI)
+                    .exchange()
+                    .expectStatus().value(s -> org.assertj.core.api.Assertions.assertThat(s).isNotIn(401, 403));
+        }
+    }
+
+    @Test
+    void housekeepingAndMerchant_getBill_returns403() {
+        webClient.mutateWith(mockJwt().authorities(() -> "ROLE_HOUSEKEEPING"))
+                .get().uri(BILL_URI).exchange().expectStatus().isForbidden();
+        webClient.mutateWith(mockJwt().authorities(() -> "ROLE_MERCHANT").jwt(j -> j.claim("merchantId", "m-001")))
+                .get().uri(BILL_URI).exchange().expectStatus().isForbidden();
+    }
+
     private static final String STATUS_URI = "/api/v1/rooms/00000000-0000-0000-0000-000000000000/status";
 
     @Test
