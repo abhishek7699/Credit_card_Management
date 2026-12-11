@@ -10,6 +10,7 @@ import com.creditcard.transaction.grpc.v1.ValidateCardRequest;
 import com.creditcard.transaction.grpc.v1.ValidateCardResponse;
 import com.creditcard.mastercard.developers.AccountValidationUnavailableException;
 import io.grpc.Status;
+import com.creditcard.transaction.service.CardInputChecks;
 import com.creditcard.transaction.service.CardValidationService;
 import com.creditcard.transaction.service.IdempotencyKeyService;
 import com.creditcard.transaction.service.TransactionService;
@@ -24,7 +25,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -51,7 +54,81 @@ class TransactionGrpcServiceTest {
 
     @BeforeEach
     void setUp() {
-        transactionGrpcService = new TransactionGrpcService(transactionService, cardValidationService);
+        // Fixed "today" (Dec 2026) so the expiry rule does not depend on the real date.
+        Clock fixedToday = Clock.fixed(Instant.parse("2026-12-10T12:00:00Z"), ZoneOffset.UTC);
+        transactionGrpcService = new TransactionGrpcService(transactionService, cardValidationService,
+                new CardInputChecks(fixedToday));
+    }
+
+    // ---- basic card checks: each rule answers INVALID_ARGUMENT (a 400 at the gateway) and stores nothing ----
+
+    @Test
+    void rejectsACardNumberThatFailsTheLuhnCheck() {
+        assertRejected(requestWith("4111111111111112", "12/30", "123"), "card_number is not a valid card number");
+    }
+
+    @Test
+    void rejectsACardNumberThatIsNotThirteenToNineteenDigits() {
+        assertRejected(requestWith("411111111111", "12/30", "123"), "card_number must be 13-19 digits");
+        assertRejected(requestWith("41111111111111111111", "12/30", "123"), "card_number must be 13-19 digits");
+        assertRejected(requestWith("4111 1111 1111 1111", "12/30", "123"), "card_number must be 13-19 digits");
+    }
+
+    @Test
+    void rejectsAMalformedExpiry() {
+        assertRejected(requestWith("4111111111111111", "1230", "123"), "card_expiry must be in MM/YY format");
+        assertRejected(requestWith("4111111111111111", "13/30", "123"), "card_expiry must be in MM/YY format");
+        assertRejected(requestWith("4111111111111111", "", "123"), "card_expiry must be in MM/YY format");
+    }
+
+    @Test
+    void rejectsAnExpiryInThePast() {
+        assertRejected(requestWith("4111111111111111", "11/26", "123"), "card_expiry is in the past");
+    }
+
+    @Test
+    void rejectsACvvThatIsNotThreeOrFourDigits() {
+        assertRejected(requestWith("4111111111111111", "12/30", "12"), "cvv must be 3 or 4 digits");
+        assertRejected(requestWith("4111111111111111", "12/30", "12345"), "cvv must be 3 or 4 digits");
+        assertRejected(requestWith("4111111111111111", "12/30", "abc"), "cvv must be 3 or 4 digits");
+        assertRejected(requestWith("4111111111111111", "12/30", ""), "cvv must be 3 or 4 digits");
+    }
+
+    @Test
+    void theSeededTestCardAndMastercardsSandboxCardStillPass() {
+        when(transactionService.initiateTransaction(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new IdempotencyKeyService.StoredResult(UUID.randomUUID(), "PENDING"));
+
+        transactionGrpcService.initiateTransaction(requestWith("4111111111111111", "12/30", "123"), responseObserver);
+        transactionGrpcService.initiateTransaction(requestWith("5102589999999913", "10/50", "123"), responseObserver);
+
+        verify(transactionService).initiateTransaction(any(), eq("4111111111111111"), any(), any(), any(), any());
+        verify(transactionService).initiateTransaction(any(), eq("5102589999999913"), any(), any(), any(), any());
+        verify(responseObserver, never()).onError(any());
+    }
+
+    private void assertRejected(InitiateTransactionRequest request, String expectedMessage) {
+        StreamObserver<InitiateTransactionResponse> observer = mock(StreamObserver.class);
+        transactionGrpcService.initiateTransaction(request, observer);
+
+        ArgumentCaptor<Throwable> error = ArgumentCaptor.forClass(Throwable.class);
+        verify(observer).onError(error.capture());
+        verify(observer, never()).onNext(any());
+        StatusRuntimeException thrown = (StatusRuntimeException) error.getValue();
+        assertThat(thrown.getStatus().getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT);
+        assertThat(thrown.getStatus().getDescription()).isEqualTo(expectedMessage);
+        verify(transactionService, never()).initiateTransaction(any(), any(), any(), any(), any(), any());
+    }
+
+    private static InitiateTransactionRequest requestWith(String cardNumber, String expiry, String cvv) {
+        return InitiateTransactionRequest.newBuilder()
+                .setCardNumber(cardNumber)
+                .setCardExpiry(expiry)
+                .setCvv(cvv)
+                .setCardholderName("Jane Doe")
+                .setAmount("99.99")
+                .setCurrencyCode("USD")
+                .build();
     }
 
     @Test
