@@ -235,6 +235,75 @@ class DevelopersClientTest {
         assertThatThrownBy(() -> new MastercardDevelopersConfig("https://x", "k", key, "p".repeat(41))).isInstanceOf(IllegalArgumentException.class);
     }
 
+    // ---- Mastercard's correlation id, for support and for our logs ----
+
+    private AccountValidationClient.Request somebody() {
+        return AccountValidationClient.Request.fromCard("AVM_x", "5102589999999913", "10/50", "123", "Jane Candy-Smith");
+    }
+
+    @Test
+    void anErrorResponseCarriesMastercardsCorrelationId() throws Exception {
+        wireMock.stubFor(post(anyUrl()).willReturn(
+                aResponse().withStatus(503).withHeader("x-mc-correlation-id", "corr-1").withBody("{}")));
+        AccountValidationClient client = new AccountValidationClient(configForWireMock());
+
+        assertThatThrownBy(() -> client.validate(somebody(), NOW))
+                .isInstanceOfSatisfying(AccountValidationUnavailableException.class, e -> {
+                    assertThat(e.getCorrelationId()).isEqualTo("corr-1");
+                    assertThat(e.getMessage()).isEqualTo("Account Validation returned HTTP 503");
+                });
+    }
+
+    @Test
+    void anUnreadableBodyAlsoCarriesTheCorrelationId() throws Exception {
+        wireMock.stubFor(post(anyUrl()).willReturn(
+                aResponse().withStatus(200).withHeader("x-mc-correlation-id", "corr-2").withBody("not json")));
+        AccountValidationClient client = new AccountValidationClient(configForWireMock());
+
+        assertThatThrownBy(() -> client.validate(somebody(), NOW))
+                .isInstanceOfSatisfying(AccountValidationUnavailableException.class,
+                        e -> assertThat(e.getCorrelationId()).isEqualTo("corr-2"));
+    }
+
+    @Test
+    void withoutThatHeaderTheCorrelationIdIsNull() throws Exception {
+        wireMock.stubFor(post(anyUrl()).willReturn(aResponse().withStatus(500).withBody("{}")));
+        AccountValidationClient client = new AccountValidationClient(configForWireMock());
+
+        assertThatThrownBy(() -> client.validate(somebody(), NOW))
+                .isInstanceOfSatisfying(AccountValidationUnavailableException.class,
+                        e -> assertThat(e.getCorrelationId()).isNull());
+    }
+
+    @Test
+    void aTimeoutHasNoCorrelationIdBecauseThereWasNoResponse() throws Exception {
+        wireMock.stubFor(post(anyUrl()).willReturn(aResponse().withStatus(200).withBody("{}").withFixedDelay(2000)));
+        AccountValidationClient client = new AccountValidationClient(configForWireMock(), java.time.Duration.ofMillis(300));
+
+        assertThatThrownBy(() -> client.validate(somebody(), NOW))
+                .isInstanceOfSatisfying(AccountValidationUnavailableException.class, e -> {
+                    assertThat(e.getCorrelationId()).isNull();
+                    assertThat(e.getCause()).isNotNull();
+                });
+    }
+
+    @Test
+    void theRawResultKeepsTheHeaderToo() throws Exception {
+        wireMock.stubFor(post(anyUrl()).willReturn(
+                aResponse().withStatus(200).withHeader("x-mc-correlation-id", "corr-3").withBody("{}")));
+
+        AccountValidationClient.Result result = new AccountValidationClient(configForWireMock()).validateSandboxPositive(NOW);
+
+        assertThat(result.correlationId()).isEqualTo("corr-3");
+        assertThat(new AccountValidationClient.Result(200, "{}").correlationId()).isNull();
+    }
+
+    @Test
+    void theOlderExceptionFormsStillWorkWithNoCorrelationId() {
+        assertThat(new AccountValidationUnavailableException("m").getCorrelationId()).isNull();
+        assertThat(new AccountValidationUnavailableException("m", new RuntimeException("x")).getCorrelationId()).isNull();
+    }
+
     @Test
     void smokeRefusesWhenVariablesMissingAndPrintsNoValues() {
         ByteArrayOutputStream err = new ByteArrayOutputStream();
