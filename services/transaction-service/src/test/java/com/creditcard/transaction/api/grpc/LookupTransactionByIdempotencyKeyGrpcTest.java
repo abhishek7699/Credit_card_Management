@@ -38,7 +38,8 @@ class LookupTransactionByIdempotencyKeyGrpcTest {
 
     @BeforeEach
     void setUp() {
-        grpcService = new TransactionGrpcService(transactionService, org.mockito.Mockito.mock(CardValidationService.class));
+        grpcService = new TransactionGrpcService(transactionService, org.mockito.Mockito.mock(CardValidationService.class),
+                new com.creditcard.transaction.service.CardInputChecks());
     }
 
     @Test

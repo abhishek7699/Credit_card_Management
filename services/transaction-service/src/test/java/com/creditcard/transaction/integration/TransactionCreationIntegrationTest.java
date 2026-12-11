@@ -87,7 +87,7 @@ class TransactionCreationIntegrationTest {
 
         InitiateTransactionRequest request = InitiateTransactionRequest.newBuilder()
                 .setCardNumber("4111111111111111")
-                .setCardExpiry("12/27")
+                .setCardExpiry("12/50")
                 .setCvv("123")
                 .setCardholderName("Jane Doe")
                 .setAmount("99.99")
@@ -155,7 +155,7 @@ class TransactionCreationIntegrationTest {
 
         InitiateTransactionRequest request = InitiateTransactionRequest.newBuilder()
                 .setCardNumber("4111111111111111")
-                .setCardExpiry("12/27")
+                .setCardExpiry("12/50")
                 .setCvv("123")
                 .setCardholderName("Jane Doe")
                 .setAmount("50.00")

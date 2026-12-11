@@ -11,6 +11,7 @@ import com.creditcard.transaction.grpc.v1.TransactionServiceGrpc;
 import com.creditcard.mastercard.developers.AccountValidationUnavailableException;
 import com.creditcard.transaction.grpc.v1.ValidateCardRequest;
 import com.creditcard.transaction.grpc.v1.ValidateCardResponse;
+import com.creditcard.transaction.service.CardInputChecks;
 import com.creditcard.transaction.service.CardValidationService;
 import com.creditcard.transaction.service.IdempotencyKeyService;
 import com.creditcard.transaction.service.TransactionService;
@@ -33,10 +34,13 @@ public class TransactionGrpcService extends TransactionServiceGrpc.TransactionSe
 
     private final TransactionService transactionService;
     private final CardValidationService cardValidationService;
+    private final CardInputChecks cardInputChecks;
 
-    public TransactionGrpcService(TransactionService transactionService, CardValidationService cardValidationService) {
+    public TransactionGrpcService(TransactionService transactionService, CardValidationService cardValidationService,
+                                  CardInputChecks cardInputChecks) {
         this.transactionService = transactionService;
         this.cardValidationService = cardValidationService;
+        this.cardInputChecks = cardInputChecks;
     }
 
     /**
@@ -93,6 +97,15 @@ public class TransactionGrpcService extends TransactionServiceGrpc.TransactionSe
             responseObserver.onError(Status.INVALID_ARGUMENT
                     .withDescription("currency_code is required")
                     .asRuntimeException());
+            return;
+        }
+
+        // Basic card checks (Luhn, number length, expiry, CVV), before anything is tokenized or stored. The
+        // messages are fixed text, never the card data, so they can go straight back to the caller as a 400.
+        try {
+            cardInputChecks.check(request.getCardNumber(), request.getCardExpiry(), request.getCvv());
+        } catch (IllegalArgumentException e) {
+            responseObserver.onError(Status.INVALID_ARGUMENT.withDescription(e.getMessage()).asRuntimeException());
             return;
         }
 
