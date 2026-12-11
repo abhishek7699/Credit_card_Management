@@ -488,7 +488,7 @@ step4_submit_payment() {
     -X POST "http://localhost:${GW_PORT}/api/v1/transactions" \
     -H "Authorization: Bearer ${MERCHANT_JWT}" \
     -H "Content-Type: application/json" \
-    -d '{"cardNumber":"4111111111111111","cardExpiry":"12/27","cvv":"123","cardholderName":"E2E Test","amount":"99.99","currencyCode":"USD"}' \
+    -d '{"cardNumber":"4111111111111111","cardExpiry":"12/50","cvv":"123","cardholderName":"E2E Test","amount":"99.99","currencyCode":"USD"}' \
     2>/dev/null)
 
   http_code=$(echo "$resp" | tail -1)
@@ -550,7 +550,7 @@ step5b_idempotent_replay() {
   local key holder body resp1 resp2 code1 code2 id1 id2 count
   key="e2e-idem-$(date +%s)-${RANDOM}"
   holder="E2E Idem ${key}"
-  body="{\"cardNumber\":\"4111111111111111\",\"cardExpiry\":\"12/27\",\"cvv\":\"123\",\"cardholderName\":\"${holder}\",\"amount\":\"12.34\",\"currencyCode\":\"USD\"}"
+  body="{\"cardNumber\":\"4111111111111111\",\"cardExpiry\":\"12/50\",\"cvv\":\"123\",\"cardholderName\":\"${holder}\",\"amount\":\"12.34\",\"currencyCode\":\"USD\"}"
 
   post_once() {
     curl -s -w '\n%{http_code}' \
@@ -710,7 +710,7 @@ step8_circuit_breaker() {
       -X POST "http://localhost:${GW_PORT}/api/v1/transactions" \
       -H "Authorization: Bearer ${MERCHANT_JWT}" \
       -H "Content-Type: application/json" \
-      -d '{"cardNumber":"4111111111111111","cardExpiry":"12/27","cvv":"123","cardholderName":"CB Test","amount":"1.00","currencyCode":"USD"}' \
+      -d '{"cardNumber":"4111111111111111","cardExpiry":"12/50","cvv":"123","cardholderName":"CB Test","amount":"1.00","currencyCode":"USD"}' \
       2>/dev/null)
     http_code=$(echo "$resp" | tail -1)
     body=$(echo "$resp" | sed '$d')
@@ -1027,7 +1027,7 @@ print('')
     -X POST "http://localhost:${GW_PORT}/api/v1/bookings/${booking_id}/check-out" \
     -H "Authorization: Bearer ${FRONT_DESK_JWT}" \
     -H "Content-Type: application/json" \
-    -d "{\"card\":{\"cardNumber\":\"4000000000000002\",\"expiry\":\"12/27\",\"cvv\":\"123\",\"cardholderName\":\"E2E Declined Guest\"}}" \
+    -d "{\"card\":{\"cardNumber\":\"4000000000000002\",\"expiry\":\"12/50\",\"cvv\":\"123\",\"cardholderName\":\"E2E Declined Guest\"}}" \
     2>/dev/null)
   http_code=$(echo "$resp" | tail -1)
   body=$(echo "$resp" | sed '$d')
@@ -1215,7 +1215,7 @@ sys.exit(0 if e.get('status') == 'OCCUPIED' and e.get('guestName') == 'E2E Lifec
     -X POST "http://localhost:${GW_PORT}/api/v1/bookings/${booking_id}/check-out" \
     -H "Authorization: Bearer ${FRONT_DESK_JWT}" \
     -H "Content-Type: application/json" \
-    -d "{\"card\":{\"cardNumber\":\"${CARD_PAN}\",\"expiry\":\"12/27\",\"cvv\":\"123\",\"cardholderName\":\"E2E Lifecycle Guest\"}}" \
+    -d "{\"card\":{\"cardNumber\":\"${CARD_PAN}\",\"expiry\":\"12/50\",\"cvv\":\"123\",\"cardholderName\":\"E2E Lifecycle Guest\"}}" \
     2>/dev/null)
   http_code=$(echo "$resp" | tail -1)
   body=$(echo "$resp" | sed '$d')
@@ -1400,7 +1400,7 @@ print('')
     -X POST "http://localhost:${GW_PORT}/api/v1/bookings/${booking_id}/check-out" \
     -H "Authorization: Bearer ${FRONT_DESK_JWT}" \
     -H "Content-Type: application/json" \
-    -d "{\"card\":{\"cardNumber\":\"${CARD_PAN}\",\"expiry\":\"12/27\",\"cvv\":\"123\",\"cardholderName\":\"E2E Full Stay Guest\"}}" \
+    -d "{\"card\":{\"cardNumber\":\"${CARD_PAN}\",\"expiry\":\"12/50\",\"cvv\":\"123\",\"cardholderName\":\"E2E Full Stay Guest\"}}" \
     2>/dev/null)
   http_code=$(echo "$resp" | tail -1)
   body=$(echo "$resp" | sed '$d')

@@ -81,7 +81,7 @@ class StatusUpdateIntegrationTest {
         transactionGrpcService.initiateTransaction(
                 InitiateTransactionRequest.newBuilder()
                         .setCardNumber("4111111111111111")
-                        .setCardExpiry("12/27").setCvv("123")
+                        .setCardExpiry("12/50").setCvv("123")
                         .setCardholderName("Test User")
                         .setAmount("50.00").setCurrencyCode("USD")
                         .build(),

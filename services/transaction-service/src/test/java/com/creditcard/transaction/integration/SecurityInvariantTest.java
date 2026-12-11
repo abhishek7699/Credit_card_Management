@@ -92,7 +92,7 @@ class SecurityInvariantTest {
         transactionGrpcService.initiateTransaction(
                 InitiateTransactionRequest.newBuilder()
                         .setCardNumber(TEST_PAN)
-                        .setCardExpiry("12/27")
+                        .setCardExpiry("12/50")
                         .setCvv("123")
                         .setCardholderName("Security Test User")
                         .setAmount("50.00")
