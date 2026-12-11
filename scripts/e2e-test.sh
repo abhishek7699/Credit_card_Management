@@ -1396,6 +1396,31 @@ print('')
   fi
   pass "Step 15 — Booking ${booking_id} balance after charge: ${actual_balance} (room cost + charge)"
 
+  # The itemized bill: cost-coded lines, taxes, and a grand total that is exactly the balance to be charged.
+  resp=$(curl -s -w '\n%{http_code}' "http://localhost:${GW_PORT}/api/v1/bookings/${booking_id}/bill" \
+    -H "Authorization: Bearer ${FRONT_DESK_JWT}" 2>/dev/null)
+  http_code=$(echo "$resp" | tail -1)
+  body=$(echo "$resp" | sed '$d')
+  if [[ "$http_code" != "200" ]]; then
+    fail "Step 15 — GET bill failed: expected 200, got ${http_code}. Body: ${body}"
+    return 1
+  fi
+  if ! echo "$body" | python3 -c "
+import sys, json
+from decimal import Decimal
+b = json.load(sys.stdin, parse_float=Decimal)
+codes = [l['costCode'] for l in b['lines']]
+ok = codes == ['ROOM', 'SVC', 'EXTRA_ROOM_SERVICE', 'TAX_SALES', 'TAX_OCC']
+ok = ok and b['grandTotal'] == Decimal('${actual_balance}')
+ok = ok and sum(l['amount'] for l in b['lines']) == b['grandTotal']
+ok = ok and sum(l['amount'] for l in b['lines'] if l['tax']) == b['totalTax']
+sys.exit(0 if ok else 1)
+" 2>/dev/null; then
+    fail "Step 15 — Bill does not match the balance (${actual_balance}) or its own lines: ${body}"
+    return 1
+  fi
+  pass "Step 15 — GET bill: ROOM, SVC, extra, TAX_SALES, TAX_OCC; grand total ${actual_balance} equals the balance to charge"
+
   resp=$(curl -s -w '\n%{http_code}' \
     -X POST "http://localhost:${GW_PORT}/api/v1/bookings/${booking_id}/check-out" \
     -H "Authorization: Bearer ${FRONT_DESK_JWT}" \

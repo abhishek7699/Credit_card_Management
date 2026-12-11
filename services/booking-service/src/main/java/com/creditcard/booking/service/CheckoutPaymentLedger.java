@@ -41,24 +41,28 @@ public class CheckoutPaymentLedger {
     private final RoomRepository roomRepository;
     private final CheckoutPaymentAttemptRepository checkoutPaymentAttemptRepository;
     private final UnmatchedPaymentOutcomeRepository unmatchedOutcomes;
+    private final BillStore billStore;
 
     public CheckoutPaymentLedger(BookingRepository bookingRepository,
                                  RoomRepository roomRepository,
                                  CheckoutPaymentAttemptRepository checkoutPaymentAttemptRepository,
-                                 UnmatchedPaymentOutcomeRepository unmatchedOutcomes) {
+                                 UnmatchedPaymentOutcomeRepository unmatchedOutcomes,
+                                 BillStore billStore) {
         this.bookingRepository = bookingRepository;
         this.roomRepository = roomRepository;
         this.checkoutPaymentAttemptRepository = checkoutPaymentAttemptRepository;
         this.unmatchedOutcomes = unmatchedOutcomes;
+        this.billStore = billStore;
     }
 
     /**
      * Moves the booking to CHECKOUT_PENDING and saves a PENDING attempt for {@code amount}, in one
      * committed transaction. This runs before any payment call, so a crash during the call still
-     * leaves the attempt in the database, keyed by its id.
+     * leaves the attempt in the database, keyed by its id. The itemized {@code bill} is stored in the
+     * same transaction, so the stored bill and the amount sent for payment are committed together.
      */
     @Transactional
-    public CheckoutPaymentAttempt begin(UUID bookingId, BigDecimal amount) {
+    public CheckoutPaymentAttempt begin(UUID bookingId, BigDecimal amount, Bill bill) {
         int bookingUpdated = bookingRepository.updateStatusIfCurrent(
                 bookingId, BookingStatus.CHECKOUT_PENDING, BookingStatus.CHECKED_IN);
         if (bookingUpdated == 0) {
@@ -69,18 +73,21 @@ public class CheckoutPaymentLedger {
         attempt.setBookingId(bookingId);
         attempt.setAmount(amount);
         attempt.setStatus(CheckoutAttemptStatus.PENDING);
-        return checkoutPaymentAttemptRepository.save(attempt);
+        CheckoutPaymentAttempt saved = checkoutPaymentAttemptRepository.save(attempt);
+        billStore.save(bookingId, saved.getId(), bill);
+        return saved;
     }
 
-    /** Zero balance: the booking completes at once, with no payment call. */
+    /** Zero balance: the booking completes at once, with no payment call. Its bill is still stored. */
     @Transactional
-    public void completeWithNoBalance(Booking booking) {
+    public void completeWithNoBalance(Booking booking, Bill bill) {
         int bookingUpdated = bookingRepository.updateStatusIfCurrent(
                 booking.getId(), BookingStatus.CHECKED_OUT, BookingStatus.CHECKED_IN);
         if (bookingUpdated == 0) {
             throw new InvalidBookingStateException(booking.getId(), "booking is no longer CHECKED_IN");
         }
         roomRepository.setStatus(booking.getRoomId(), RoomStatus.DIRTY);
+        billStore.save(booking.getId(), null, bill);
     }
 
     /** Records the transactionId an attempt was given. Only the first value is kept. */

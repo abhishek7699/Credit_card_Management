@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../store/api';
-import type { Booking, BookingFormValues, CardDetails, Charge, ChargeType } from '../../types/staff';
+import type { Bill, Booking, BookingFormValues, CardDetails, Charge, ChargeType } from '../../types/staff';
 
 const POLLING_INTERVAL_MS = 10_000;
 
@@ -32,6 +32,11 @@ export const bookingApi = api.injectEndpoints({
       query: (bookingId) => `/api/v1/bookings/${bookingId}`,
       providesTags: (_result, _error, bookingId) => [{ type: 'Booking', id: bookingId }],
     }),
+    // The itemized checkout bill (cost-coded lines, subtotal, taxes, total), all worked out by the backend.
+    getBill: build.query<Bill, string>({
+      query: (bookingId) => `/api/v1/bookings/${bookingId}/bill`,
+      providesTags: (_result, _error, bookingId) => [{ type: 'Booking', id: bookingId }],
+    }),
     checkIn: build.mutation<Booking, string>({
       query: (bookingId) => ({ url: `/api/v1/bookings/${bookingId}/check-in`, method: 'POST' }),
       invalidatesTags: (_result, _error, bookingId) => [{ type: 'Booking', id: bookingId }],
@@ -60,6 +65,7 @@ export const {
   useCheckInMutation,
   useCheckOutMutation,
   useAddChargeMutation,
+  useGetBillQuery,
 } = bookingApi;
 
 const { useGetBookingQuery: useGetBookingQueryBase } = bookingApi;

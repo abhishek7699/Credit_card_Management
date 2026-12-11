@@ -91,7 +91,7 @@ class ChargeFlowIT {
         booking.setCheckOut(LocalDate.of(2026, 12, 3));
         booking.setStatus(BookingStatus.CHECKED_IN);
         booking.setLegacyRoomPaymentTransactionId("txn-charge-it");
-        booking.setRoomChargeAmount(new BigDecimal("200.00"));
+        booking.setRoomChargeAmount(BigDecimal.ZERO);
         return bookingRepository.save(booking);
     }
 

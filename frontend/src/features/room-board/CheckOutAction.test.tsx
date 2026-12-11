@@ -1,7 +1,9 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
 import { Provider } from 'react-redux';
 import { beforeEach, expect, test, vi } from 'vitest';
+import { server } from '../../mocks/server';
 import { store } from '../../store';
 import { CheckOutAction } from './CheckOutAction';
 import type { BookingStatus } from '../../types/staff';
@@ -32,7 +34,18 @@ function renderAction(
   );
 }
 
+const BILL = {
+  bookingId: 'b1',
+  currency: 'USD',
+  lines: [{ costCode: 'ROOM', description: 'Room charge', amount: 100, tax: false }],
+  subtotal: 100,
+  totalTax: 12,
+  grandTotal: 112,
+  balanceDue: 112,
+};
+
 beforeEach(() => {
+  server.use(http.get('*/api/v1/bookings/b1/bill', () => HttpResponse.json(BILL)));
   mockMutationState.isLoading = false;
   mockMutationState.isError = false;
   mockTrigger.mockReset();
@@ -139,3 +152,18 @@ test('balance due: a declined/failed outcome shows an inline error, card form st
   expect(screen.getByRole('alert')).toBeInTheDocument();
   expect(screen.getByLabelText(/card number/i)).toBeInTheDocument();
 });
+
+test('balance due: the itemized bill is shown above the card form', async () => {
+  renderAction('Jane Doe', 'CHECKED_IN', 112);
+
+  expect(await screen.findByRole('table', { name: 'Bill' })).toBeInTheDocument();
+  expect(screen.getByText('ROOM')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /charge and check out/i })).toBeInTheDocument();
+});
+
+test('zero balance: no bill is fetched or shown', () => {
+  renderAction('Jane Doe', 'CHECKED_IN', 0);
+
+  expect(screen.queryByRole('table', { name: 'Bill' })).not.toBeInTheDocument();
+});
+

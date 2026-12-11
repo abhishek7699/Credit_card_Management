@@ -1,5 +1,6 @@
 package com.creditcard.booking.controller;
 
+import com.creditcard.booking.controller.dto.BillResponse;
 import com.creditcard.booking.controller.dto.BookingDetailResponse;
 import com.creditcard.booking.controller.dto.BookingRequest;
 import com.creditcard.booking.controller.dto.CardDetails;
@@ -90,6 +91,13 @@ public class BookingController {
                                            @Valid @RequestBody(required = false) CheckOutRequest request) {
         CardDetails card = request != null ? request.card() : null;
         return toDetailResponse(bookingService.checkOut(id, card), role);
+    }
+
+    /** The itemized checkout bill: cost-coded lines, subtotal, taxes and grand total, all worked out here.
+     *  Front desk and admin (the broad bookings rule in the gateway). */
+    @GetMapping("/{id}/bill")
+    public BillResponse bill(@PathVariable UUID id) {
+        return bookingService.getBill(id);
     }
 
     /** FR-001/FR-002 (layer 2c), front-desk only (enforced at the gateway). */

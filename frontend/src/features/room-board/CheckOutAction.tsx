@@ -1,4 +1,5 @@
 import { useCheckOutMutation } from '../booking/bookingApi';
+import { BillTable } from '../booking/BillTable';
 import { CheckOutCardForm } from '../booking/CheckOutCardForm';
 import { alertError, alertSuccess, btnPrimary, stateText } from '../../components/ui';
 import type { BookingStatus, CardDetails } from '../../types/staff';
@@ -52,6 +53,7 @@ export function CheckOutAction({ bookingId, guestName, status, balanceDue }: Che
         <p className={stateText}>
           {guestName ?? 'This guest'} has a balance due of ${balanceDue.toFixed(2)}.
         </p>
+        <BillTable bookingId={bookingId} />
         {isError && (
           <div role="alert" className={alertError}>
             Checkout was declined or failed. Please try a different card.

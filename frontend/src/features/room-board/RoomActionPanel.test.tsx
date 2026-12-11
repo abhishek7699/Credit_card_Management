@@ -114,6 +114,11 @@ test('an OCCUPIED room also renders the charges panel for Front Desk', async () 
         }),
       ),
     ),
+    http.get('*/api/v1/bookings/b-current/bill', () =>
+      HttpResponse.json({
+        bookingId: 'b-current', currency: 'USD', lines: [], subtotal: 0, totalTax: 0, grandTotal: 6, balanceDue: 6,
+      }),
+    ),
   );
   renderPanel(
     entry({ status: 'OCCUPIED', currentBookingId: 'b-current', guestName: 'Jane Doe' }),

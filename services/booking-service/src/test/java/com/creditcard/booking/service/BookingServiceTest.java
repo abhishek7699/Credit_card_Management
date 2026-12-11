@@ -79,10 +79,11 @@ class BookingServiceTest {
     @BeforeEach
     void setUp() {
         CheckoutPaymentLedger ledger = new CheckoutPaymentLedger(bookingRepository, roomRepository,
-                checkoutPaymentAttemptRepository, unmatchedPaymentOutcomeRepository);
+                checkoutPaymentAttemptRepository, unmatchedPaymentOutcomeRepository, org.mockito.Mockito.mock(BillStore.class));
         service = new BookingService(bookingRepository, roomRepository, bookingRoomNightRepository,
                 processedEventRepository, chargeRepository, checkoutPaymentAttemptRepository,
-                transactionServiceBlockingStub, idempotencyKeyService, ledger, "HOTEL-001", new GuestIdentityPolicy(18));
+                transactionServiceBlockingStub, idempotencyKeyService, ledger, "HOTEL-001", new GuestIdentityPolicy(18),
+                new BillCalculator(new BillingProperties()), org.mockito.Mockito.mock(BillStore.class));
     }
 
     private static Room room(UUID id) {
@@ -630,6 +631,7 @@ class BookingServiceTest {
     void getCharges_delegatesToRepository_orderedByCreatedAt() {
         UUID bookingId = UUID.randomUUID();
         Charge charge = new Charge();
+        charge.setType(com.creditcard.booking.domain.ChargeType.MINIBAR);
         charge.setBookingId(bookingId);
         when(chargeRepository.findByBookingIdOrderByCreatedAtAsc(bookingId)).thenReturn(List.of(charge));
 
@@ -641,8 +643,10 @@ class BookingServiceTest {
         UUID bookingId = UUID.randomUUID();
         Booking legacyBooking = booking(bookingId, BookingStatus.CHECKED_IN, "txn-legacy-1"); // non-null marker
         Charge roomService = new Charge();
+        roomService.setType(com.creditcard.booking.domain.ChargeType.MINIBAR);
         roomService.setAmount(new BigDecimal("18.50"));
         Charge minibar = new Charge();
+        minibar.setType(com.creditcard.booking.domain.ChargeType.MINIBAR);
         minibar.setAmount(new BigDecimal("6.00"));
         CheckoutPaymentAttempt paidAttempt = checkoutAttempt(bookingId, "txn-prior", CheckoutAttemptStatus.AUTHORIZED, "10.00");
         when(chargeRepository.findByBookingIdOrderByCreatedAtAsc(bookingId)).thenReturn(List.of(roomService, minibar));
@@ -652,10 +656,10 @@ class BookingServiceTest {
 
         BigDecimal balance = service.getBalanceDue(legacyBooking);
 
-        // roomChargeAmount (200.00) is added then immediately cancelled by the legacy
-        // marker -- only charges (24.50) minus what's already been paid at checkout
-        // (10.00) survive. The room cost is never charged a second time.
-        assertThat(balance).isEqualByComparingTo(new BigDecimal("14.50"));
+        // Bill: 200.00 room + 4.00 service fee + 24.50 extras + 24.24 tax = 252.74. The legacy
+        // marker cancels the 200.00 room already paid at booking, and 10.00 was paid at checkout:
+        // 252.74 - 200.00 - 10.00. The room cost is never charged a second time.
+        assertThat(balance).isEqualByComparingTo(new BigDecimal("42.74"));
     }
 
     @Test
@@ -667,9 +671,9 @@ class BookingServiceTest {
 
         BigDecimal balance = service.getBalanceDue(newBooking);
 
-        // FR-004/FR-021: a freshly confirmed booking's balance starts at its full room
-        // cost -- nothing cancels it, since this booking never paid at booking time.
-        assertThat(balance).isEqualByComparingTo(new BigDecimal("200.00"));
+        // FR-004/FR-021: a freshly confirmed booking's balance starts at its full bill, not
+        // just the room: 200.00 room + 4.00 service fee + 12.24 sales tax + 12.00 occupancy tax.
+        assertThat(balance).isEqualByComparingTo(new BigDecimal("228.24"));
     }
 
     @Test
@@ -693,9 +697,9 @@ class BookingServiceTest {
 
         BigDecimal balance = service.getBalanceDue(confirmed);
 
-        // Still the rate-locked 200.00 -- never recomputed from the room's new,
+        // Still built from the rate-locked 200.00 room charge (200.00 + 4.00 + 12.24 + 12.00 = 228.24) -- never recomputed from the room's new,
         // current rate (research.md §2).
-        assertThat(balance).isEqualByComparingTo(new BigDecimal("200.00"));
+        assertThat(balance).isEqualByComparingTo(new BigDecimal("228.24"));
         // Exactly the one findById call from creation above -- getBalanceDue itself
         // never looks up the room at all.
         verify(roomRepository, org.mockito.Mockito.times(1)).findById(roomId);
@@ -772,6 +776,7 @@ class BookingServiceTest {
         UUID bookingId = UUID.randomUUID();
         UUID roomId = UUID.randomUUID();
         Booking checkedIn = booking(bookingId, BookingStatus.CHECKED_IN, "txn-co-1");
+        checkedIn.setRoomChargeAmount(BigDecimal.ZERO); // nothing to pay but the extras
         checkedIn.setRoomId(roomId);
         Booking checkedOut = booking(bookingId, BookingStatus.CHECKED_OUT, "txn-co-1");
         checkedOut.setRoomId(roomId);
@@ -838,6 +843,7 @@ class BookingServiceTest {
     void checkOut_lostRaceOnBookingUpdate_throwsInvalidBookingState_andNeverTouchesRoom() {
         UUID bookingId = UUID.randomUUID();
         Booking checkedIn = booking(bookingId, BookingStatus.CHECKED_IN, "txn-co-3");
+        checkedIn.setRoomChargeAmount(BigDecimal.ZERO); // nothing to pay but the extras
         when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(checkedIn));
         when(bookingRepository.updateStatusIfCurrent(bookingId, BookingStatus.CHECKED_OUT, BookingStatus.CHECKED_IN))
                 .thenReturn(0);
@@ -857,8 +863,10 @@ class BookingServiceTest {
     void checkOut_balanceDue_noCard_throws400_beforeAnyAttemptCreated() {
         UUID bookingId = UUID.randomUUID();
         Booking checkedIn = booking(bookingId, BookingStatus.CHECKED_IN, "txn-bal-1");
+        checkedIn.setRoomChargeAmount(BigDecimal.ZERO); // nothing to pay but the extras
         when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(checkedIn));
         Charge charge = new Charge();
+        charge.setType(com.creditcard.booking.domain.ChargeType.MINIBAR);
         charge.setAmount(new BigDecimal("24.50"));
         when(chargeRepository.findByBookingIdOrderByCreatedAtAsc(bookingId)).thenReturn(List.of(charge));
 
@@ -872,7 +880,9 @@ class BookingServiceTest {
     void checkOut_balanceDue_secondAttemptAlreadyInFlight_rejectedWith409_noNewAttemptCreated() {
         UUID bookingId = UUID.randomUUID();
         Booking checkedIn = booking(bookingId, BookingStatus.CHECKED_IN, "txn-bal-2");
+        checkedIn.setRoomChargeAmount(BigDecimal.ZERO); // nothing to pay but the extras
         Charge charge = new Charge();
+        charge.setType(com.creditcard.booking.domain.ChargeType.MINIBAR);
         charge.setAmount(new BigDecimal("24.50"));
         when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(checkedIn));
         when(chargeRepository.findByBookingIdOrderByCreatedAtAsc(bookingId)).thenReturn(List.of(charge));
