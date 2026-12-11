@@ -172,7 +172,7 @@ cd frontend && npm install && npm run dev     # http://localhost:5173 (guest), /
 Add `-f docker-compose.yml -f docker-compose.card-validation-dev.yml` to check guest cards against the
 Mastercard sandbox (needs the `MASTERCARD_DEV_*` values in `.env`). Mailpit is at http://localhost:8025.
 
-Frontend tests: `npm test`, `npm run test:coverage` (90% gate), `npm run e2e` (Playwright, needs the stack).
+Frontend tests: `npm test`, `npm run test:coverage` (90% gate), `npm run e2e:mocked` (Playwright with every API call mocked, no Docker; CI runs it) and `npm run e2e` (adds the live specs, which need the stack). Playwright starts its own dev server on port 5199 and fails if that port is taken, so it never tests a leftover server. The live guest booking books room 101 for Dec 1–5, so run it again with `E2E_CHECK_IN=<date>`.
 
 ### kind (Kubernetes rehearsal)
 
