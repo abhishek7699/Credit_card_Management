@@ -1,3 +1,4 @@
+import { fullName } from '../booking/guestName';
 import type { ReactNode } from 'react';
 import { useGetBookingQuery } from '../booking/bookingApi';
 import { BookingForm } from '../booking/BookingForm';
@@ -75,7 +76,7 @@ function ArrivingRoomPanel({ bookingId }: { bookingId: string }) {
       {(booking) => (
         <>
           <GuestDetails guest={booking} />
-          <CheckInAction bookingId={bookingId} guestName={booking.guestName} />
+          <CheckInAction bookingId={bookingId} guestName={fullName(booking)} />
         </>
       )}
     </BookingLoader>

@@ -146,7 +146,7 @@ class GuestCardValidationFlowIT {
     private static String body(UUID roomId, String cvv) {
         LocalDate in = LocalDate.now().plusDays(30);
         return """
-                {"roomId":"%s","checkIn":"%s","checkOut":"%s","guestName":"Jane Doe","guestPhone":"+1-555-0100",
+                {"roomId":"%s","checkIn":"%s","checkOut":"%s","firstName":"Jane","lastName":"Doe","govIdLast4":"1234","dateOfBirth":"1990-05-17","guestPhone":"+1-555-0100",
                  "card":{"cardNumber":"%s","expiry":"10/50","cvv":"%s","cardholderName":"Jane Doe"}}
                 """.formatted(roomId, in, in.plusDays(2), PAN, cvv);
     }

@@ -3,7 +3,7 @@ import type { OfferRoom, OnlineBookingRequest } from './types';
 import { validateCardFields, type CardFormErrors, type CardFormState } from '../booking/validation';
 import { validateGuestForm, type GuestFormErrors, type GuestFormValues } from './validation';
 
-export type GuestDetails = Pick<OnlineBookingRequest, 'guestName' | 'guestPhone' | 'guestEmail' | 'adults' | 'children' | 'card'>;
+export type GuestDetails = Pick<OnlineBookingRequest, 'firstName' | 'lastName' | 'govIdLast4' | 'dateOfBirth' | 'guestPhone' | 'guestEmail' | 'adults' | 'children' | 'card'>;
 
 interface GuestBookingFormProps {
   room: OfferRoom;
@@ -11,12 +11,23 @@ interface GuestBookingFormProps {
   submitting: boolean;
   /** The server's message for a failed submit (already user-facing), if any. */
   serverError: string | null;
+  /** The server's message per field for a rejected booking, shown next to that field. */
+  serverFieldErrors?: Record<string, string>;
+  /** Latest date a guest can be born on (today): a simple input limit, the server decides the rest. */
+  maxBirthDate?: string;
 }
 
-const EMPTY: GuestFormValues = { guestName: '', guestPhone: '', guestEmail: '', adults: '1', children: '0' };
+const EMPTY: GuestFormValues = { firstName: '', lastName: '', govIdLast4: '', dateOfBirth: '', guestPhone: '', guestEmail: '', adults: '1', children: '0' };
 const EMPTY_CARD: CardFormState = { cardNumber: '', expiry: '', cvv: '', cardholderName: '' };
 
-export function GuestBookingForm({ room, onSubmit, submitting, serverError }: GuestBookingFormProps) {
+export function GuestBookingForm({
+  room,
+  onSubmit,
+  submitting,
+  serverError,
+  serverFieldErrors = {},
+  maxBirthDate,
+}: GuestBookingFormProps) {
   const [values, setValues] = useState<GuestFormValues>(EMPTY);
   const [errors, setErrors] = useState<GuestFormErrors>({});
   const [card, setCard] = useState<CardFormState>(EMPTY_CARD);
@@ -38,7 +49,10 @@ export function GuestBookingForm({ room, onSubmit, submitting, serverError }: Gu
     setCardErrors(cardFound);
     if (Object.keys(found).length > 0 || Object.keys(cardFound).length > 0) return;
     onSubmit({
-      guestName: values.guestName.trim(),
+      firstName: values.firstName.trim(),
+      lastName: values.lastName.trim(),
+      govIdLast4: values.govIdLast4.trim(),
+      dateOfBirth: values.dateOfBirth,
       guestPhone: values.guestPhone.trim(),
       guestEmail: values.guestEmail.trim() || null,
       adults: Number(values.adults),
@@ -64,15 +78,57 @@ export function GuestBookingForm({ room, onSubmit, submitting, serverError }: Gu
         Room {room.roomNumber}. You pay at checkout, so nothing is charged now.
       </p>
 
-      <Field label="Full name" id="guest-name" error={errors.guestName}>
-        <input
-          id="guest-name"
-          className="rounded border border-slate-300 bg-white px-3 py-2"
-          value={values.guestName}
-          onChange={(e) => update('guestName', e.target.value)}
-          autoComplete="name"
-        />
-      </Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="First name" id="guest-first-name" error={errors.firstName ?? serverFieldErrors['firstName']}>
+          <input
+            id="guest-first-name"
+            className="rounded border border-slate-300 bg-white px-3 py-2"
+            value={values.firstName}
+            onChange={(e) => update('firstName', e.target.value)}
+            autoComplete="given-name"
+            maxLength={100}
+          />
+        </Field>
+        <Field label="Last name" id="guest-last-name" error={errors.lastName ?? serverFieldErrors['lastName']}>
+          <input
+            id="guest-last-name"
+            className="rounded border border-slate-300 bg-white px-3 py-2"
+            value={values.lastName}
+            onChange={(e) => update('lastName', e.target.value)}
+            autoComplete="family-name"
+            maxLength={100}
+          />
+        </Field>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field
+          label="Government ID (last 4 digits)"
+          id="guest-gov-id"
+          error={errors.govIdLast4 ?? serverFieldErrors['govIdLast4']}
+          hint="Only the last 4 characters. Never your full ID number."
+        >
+          <input
+            id="guest-gov-id"
+            className="rounded border border-slate-300 bg-white px-3 py-2"
+            value={values.govIdLast4}
+            onChange={(e) => update('govIdLast4', e.target.value)}
+            maxLength={4}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </Field>
+        <Field label="Date of birth" id="guest-dob" error={errors.dateOfBirth ?? serverFieldErrors['dateOfBirth']}>
+          <input
+            id="guest-dob"
+            className="rounded border border-slate-300 bg-white px-3 py-2"
+            type="date"
+            value={values.dateOfBirth}
+            max={maxBirthDate}
+            onChange={(e) => update('dateOfBirth', e.target.value)}
+            autoComplete="bday"
+          />
+        </Field>
+      </div>
       <Field label="Phone" id="guest-phone" error={errors.guestPhone}>
         <input
           id="guest-phone"
@@ -186,11 +242,13 @@ function Field({
   label,
   id,
   error,
+  hint,
   children,
 }: {
   label: string;
   id: string;
   error?: string | undefined;
+  hint?: string;
   children: ReactNode;
 }) {
   return (
@@ -199,7 +257,12 @@ function Field({
         {label}
       </label>
       {children}
-      {error && <p className="text-sm text-red-700">{error}</p>}
+      {hint && !error && <p className="text-xs text-slate-600">{hint}</p>}
+      {error && (
+        <p id={`${id}-error`} className="text-sm text-red-700">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

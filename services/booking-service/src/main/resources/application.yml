@@ -70,6 +70,9 @@ idempotency:
   ttl: PT24H
 
 booking:
+  # A guest on a booking must be at least this old. Enforced by the backend only.
+  guest:
+    min-age: ${BOOKING_GUEST_MIN_AGE:18}
   merchant-id: ${BOOKING_MERCHANT_ID:HOTEL-001}
   checkout-timeout-minutes: ${BOOKING_CHECKOUT_TIMEOUT_MINUTES:10}
   # How long a guest's no-charge card check may take. Must stay under the gateway's 10 s booking timeout.

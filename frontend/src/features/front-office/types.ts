@@ -67,7 +67,10 @@ export interface OnlineBookingRequest {
   roomId: string;
   checkIn: string;
   checkOut: string;
-  guestName: string;
+  firstName: string;
+  lastName: string;
+  govIdLast4: string;
+  dateOfBirth: string;
   guestPhone: string;
   guestEmail: string | null;
   adults: number;

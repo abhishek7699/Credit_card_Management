@@ -2,10 +2,15 @@ import { useState } from 'react';
 import { useCreateBookingMutation } from './bookingApi';
 import { validateBookingForm, type BookingFormErrors, type BookingFormState } from './validation';
 import type { Booking } from '../../types/staff';
+import { fieldErrors } from '../../components/fieldErrors';
+import { fullName } from './guestName';
 import { alertError, alertSuccess, btnPrimary, fieldError, fieldLabel, hint, input } from '../../components/ui';
 
 const INITIAL: BookingFormState = {
-  guestName: '',
+  firstName: '',
+  lastName: '',
+  govIdLast4: '',
+  dateOfBirth: '',
   guestPhone: '',
   checkIn: '',
   checkOut: '',
@@ -34,13 +39,13 @@ interface BookingFormProps {
 export function BookingForm({ roomId }: BookingFormProps) {
   const [values, setValues] = useState<BookingFormState>(INITIAL);
   const [errors, setErrors] = useState<BookingFormErrors>({});
-  const [createBooking, { isLoading, isError }] = useCreateBookingMutation();
+  const [createBooking, { isLoading, isError, error }] = useCreateBookingMutation();
   const [confirmed, setConfirmed] = useState<Booking | null>(null);
 
   if (confirmed) {
     return (
       <div className={alertSuccess}>
-        <p>Booking confirmed for {confirmed.guestName}.</p>
+        <p>Booking confirmed for {fullName(confirmed)}.</p>
         <p className="mt-1">Balance due at checkout: ${confirmed.balanceDue.toFixed(2)}</p>
       </div>
     );
@@ -55,6 +60,8 @@ export function BookingForm({ roomId }: BookingFormProps) {
     });
   }
 
+  const serverFields = fieldErrors(error);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const validationErrors = validateBookingForm(values);
@@ -65,7 +72,10 @@ export function BookingForm({ roomId }: BookingFormProps) {
     try {
       const result = await createBooking({
         roomId,
-        guestName: values.guestName,
+        firstName: values.firstName.trim(),
+        lastName: values.lastName.trim(),
+        govIdLast4: values.govIdLast4.trim(),
+        dateOfBirth: values.dateOfBirth,
         guestPhone: values.guestPhone,
         checkIn: values.checkIn,
         checkOut: values.checkOut,
@@ -78,9 +88,10 @@ export function BookingForm({ roomId }: BookingFormProps) {
         ...(values.notes.trim() && { notes: values.notes.trim() }),
       }).unwrap();
       setConfirmed(result);
-    } catch {
-      // isError is managed by RTK Query.
-      setValues(INITIAL);
+    } catch (err) {
+      // isError is managed by RTK Query. When the server rejected specific fields, keep what was typed so
+      // staff can correct just those; any other failure starts the form over.
+      if (Object.keys(fieldErrors(err)).length === 0) setValues(INITIAL);
     }
   }
 
@@ -88,22 +99,72 @@ export function BookingForm({ roomId }: BookingFormProps) {
     <form onSubmit={handleSubmit} noValidate className="space-y-4">
       {isError && (
         <div role="alert" className={alertError}>
-          The booking didn&apos;t go through. Check the details and tap Submit Booking to try again.
+          {Object.keys(serverFields).length > 0
+            ? 'Please fix the highlighted details and tap Submit Booking again.'
+            : "The booking didn't go through. Check the details and tap Submit Booking to try again."}
         </div>
       )}
 
-      <div>
-        <label htmlFor="guestName" className={fieldLabel}>
-          Guest Name
-        </label>
-        <input
-          id="guestName"
-          type="text"
-          value={values.guestName}
-          onChange={(e) => handleChange('guestName', e.target.value)}
-          className={input}
-        />
-        <FieldError message={errors.guestName} />
+      <div className="grid grid-cols-2 gap-4">
+        <div>
+          <label htmlFor="firstName" className={fieldLabel}>
+            First Name
+          </label>
+          <input
+            id="firstName"
+            type="text"
+            value={values.firstName}
+            onChange={(e) => handleChange('firstName', e.target.value)}
+            maxLength={100}
+            className={input}
+          />
+          <FieldError message={errors.firstName ?? serverFields['firstName']} />
+        </div>
+        <div>
+          <label htmlFor="lastName" className={fieldLabel}>
+            Last Name
+          </label>
+          <input
+            id="lastName"
+            type="text"
+            value={values.lastName}
+            onChange={(e) => handleChange('lastName', e.target.value)}
+            maxLength={100}
+            className={input}
+          />
+          <FieldError message={errors.lastName ?? serverFields['lastName']} />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4">
+        <div>
+          <label htmlFor="govIdLast4" className={fieldLabel}>
+            Government ID <span className={hint}>(last 4 digits)</span>
+          </label>
+          <input
+            id="govIdLast4"
+            type="text"
+            value={values.govIdLast4}
+            onChange={(e) => handleChange('govIdLast4', e.target.value)}
+            maxLength={4}
+            autoComplete="off"
+            className={input}
+          />
+          <FieldError message={errors.govIdLast4 ?? serverFields['govIdLast4']} />
+        </div>
+        <div>
+          <label htmlFor="dateOfBirth" className={fieldLabel}>
+            Date of Birth
+          </label>
+          <input
+            id="dateOfBirth"
+            type="date"
+            value={values.dateOfBirth}
+            onChange={(e) => handleChange('dateOfBirth', e.target.value)}
+            className={input}
+          />
+          <FieldError message={errors.dateOfBirth ?? serverFields['dateOfBirth']} />
+        </div>
       </div>
 
       <div>

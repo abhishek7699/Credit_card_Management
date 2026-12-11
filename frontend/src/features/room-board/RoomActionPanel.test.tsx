@@ -30,7 +30,8 @@ function booking(overrides: Partial<Booking> = {}): Booking {
   return {
     bookingId: 'b-current',
     roomId: 'r1',
-    guestName: 'Jane Doe',
+    firstName: 'Jane',
+    lastName: 'Doe',
     guestPhone: '+1-555-0100',
     guestEmail: null,
     visitingFrom: null,
@@ -64,7 +65,7 @@ beforeEach(() => {
 test('a room with an arriving-today booking offers check-in for Front Desk, even while still VACANT_CLEAN, with the full guest record (FR-023)', async () => {
   server.use(
     http.get('*/api/v1/bookings/b-arriving', () =>
-      HttpResponse.json(booking({ bookingId: 'b-arriving', guestName: 'John Smith', status: 'CONFIRMED' })),
+      HttpResponse.json(booking({ bookingId: 'b-arriving', firstName: 'John', lastName: 'Smith', status: 'CONFIRMED' })),
     ),
   );
   renderPanel(
@@ -73,12 +74,12 @@ test('a room with an arriving-today booking offers check-in for Front Desk, even
   );
   expect(await screen.findByText(/john smith is arriving today/i)).toBeInTheDocument();
   expect(screen.getByText('+1-555-0100')).toBeInTheDocument();
-  expect(screen.queryByLabelText(/guest name/i)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/first name/i)).not.toBeInTheDocument();
 });
 
 test('a vacant room with no arriving booking offers the booking form for Front Desk', () => {
   renderPanel(entry({ status: 'VACANT_CLEAN' }), 'FRONT_DESK');
-  expect(screen.getByLabelText(/guest name/i)).toBeInTheDocument();
+  expect(screen.getByLabelText(/first name/i)).toBeInTheDocument();
 });
 
 test('a room with an arriving-today booking offers no check-in for Housekeeping, only status changes', () => {
@@ -175,7 +176,7 @@ test('Admin is offered status changes on a DIRTY room, and both booking and stat
   expect(screen.getByRole('button', { name: /mark clean/i })).toBeInTheDocument();
   unmount();
   renderPanel(entry({ status: 'VACANT_CLEAN' }), 'ADMIN');
-  expect(screen.getByLabelText(/guest name/i)).toBeInTheDocument();
+  expect(screen.getByLabelText(/first name/i)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /mark maintenance/i })).toBeInTheDocument();
 });
 

@@ -7,7 +7,10 @@ import { bookingApi } from './bookingApi';
 const CONFIRMED_BOOKING = {
   bookingId: 'b1',
   roomId: 'room-1',
-  guestName: 'Jane Doe',
+  firstName: 'Jane',
+  lastName: 'Doe',
+  govIdLast4: '1234',
+  dateOfBirth: '1990-05-17',
   guestPhone: '+1-555-0100',
   guestEmail: null,
   visitingFrom: null,
@@ -39,7 +42,10 @@ test('createBooking posts the exact payload shape (no card) to /api/v1/bookings 
 
   const payload = {
     roomId: 'room-1',
-    guestName: 'Jane Doe',
+    firstName: 'Jane',
+    lastName: 'Doe',
+    govIdLast4: '1234',
+    dateOfBirth: '1990-05-17',
     guestPhone: '+1-555-0100',
     checkIn: '2026-12-01',
     checkOut: '2026-12-03',

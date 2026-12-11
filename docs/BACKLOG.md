@@ -155,3 +155,10 @@ These were named up front as out of scope for every layer until explicitly start
 - **Rates were varied by hand in V13** (view, floor, bed type). There are still no pricing rules (weekends, seasons, length of stay).
 - **Guests filter does not prefill the booking form**: the guest enters adults and children again on the form.
 
+
+## Guest identity fields (first/last name, ID last 4, date of birth)
+
+- **ID last 4 and date of birth are stored as plain columns**: not encrypted at rest and no retention or purge rule. Add both if this is kept long term.
+- **Older bookings have a placeholder last name**: a one-word legacy name (for example "Cher") became first name "Cher", last name "-", and old rows have no ID or date of birth.
+- **Staff cannot edit a booking's identity details after it is made**: there is no booking-edit API yet.
+- **The role check reads the gateway's `X-User-Role` header**: booking-service trusts it, so it must stay reachable only through the gateway.

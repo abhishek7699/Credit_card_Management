@@ -82,7 +82,7 @@ class BookingServiceTest {
                 checkoutPaymentAttemptRepository, unmatchedPaymentOutcomeRepository);
         service = new BookingService(bookingRepository, roomRepository, bookingRoomNightRepository,
                 processedEventRepository, chargeRepository, checkoutPaymentAttemptRepository,
-                transactionServiceBlockingStub, idempotencyKeyService, ledger, "HOTEL-001");
+                transactionServiceBlockingStub, idempotencyKeyService, ledger, "HOTEL-001", new GuestIdentityPolicy(18));
     }
 
     private static Room room(UUID id) {
@@ -107,7 +107,8 @@ class BookingServiceTest {
         Booking booking = new Booking();
         ReflectionTestUtils.setField(booking, "id", id);
         booking.setRoomId(UUID.randomUUID());
-        booking.setGuestName("Jane Doe");
+        booking.setFirstName("Jane");
+        booking.setLastName("Doe");
         booking.setGuestPhone("+1-555-0100");
         booking.setCheckIn(LocalDate.of(2026, 11, 1));
         booking.setCheckOut(LocalDate.of(2026, 11, 3));
@@ -120,8 +121,21 @@ class BookingServiceTest {
     // ── createConfirmedBooking (layer 2c rework, US1) ───────────────────────────
 
     private static BookingRequest minimalRequest(UUID roomId, LocalDate checkIn, LocalDate checkOut) {
-        return new BookingRequest(roomId, checkIn, checkOut, "Jane", "+1-555-0100",
+        return new BookingRequest(roomId, checkIn, checkOut, "Jane", "Doe", "1234", java.time.LocalDate.of(1990, 5, 17), "+1-555-0100",
                 null, null, null, null, null, null, null);
+    }
+
+    @Test
+    void createConfirmedBooking_guestUnder18_isRejectedAndNothingIsSaved() {
+        BookingRequest underage = new BookingRequest(UUID.randomUUID(), LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 3),
+                "Jane", "Doe", "1234", LocalDate.now().minusYears(17), "+1-555-0100",
+                null, null, null, null, null, null, null);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.createConfirmedBooking(underage))
+                .isInstanceOf(com.creditcard.booking.exception.GuestIdentityException.class)
+                .hasMessage("The guest must be at least 18 years old");
+
+        verify(bookingRepository, never()).save(any());
     }
 
     @Test
@@ -223,7 +237,9 @@ class BookingServiceTest {
 
         assertThat(result.getStatus()).isEqualTo(BookingStatus.CONFIRMED);
         assertThat(result.getRoomId()).isEqualTo(roomId);
-        assertThat(result.getGuestName()).isEqualTo("Jane");
+        assertThat(result.getGuestName()).isEqualTo("Jane Doe");
+        assertThat(result.getGovIdLast4()).isEqualTo("1234");
+        assertThat(result.getDateOfBirth()).isEqualTo(java.time.LocalDate.of(1990, 5, 17));
         assertThat(result.getGuestPhone()).isEqualTo("+1-555-0100");
         assertThat(result.getAdults()).isEqualTo(1); // defaulted, FR-018
         assertThat(result.getChildren()).isEqualTo(0); // defaulted, FR-018
@@ -283,7 +299,7 @@ class BookingServiceTest {
         when(roomRepository.findById(roomId)).thenReturn(Optional.of(room));
         when(bookingRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         BookingRequest request = new BookingRequest(roomId, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 3),
-                "Jane", "+1-555-0100", "jane@example.com", "Chicago, IL", 2, 1,
+                "Jane", "Doe", "1234", java.time.LocalDate.of(1990, 5, 17), "+1-555-0100", "jane@example.com", "Chicago, IL", 2, 1,
                 java.time.LocalTime.of(15, 0), java.time.LocalTime.of(11, 0), "Requested a crib");
 
         Booking result = service.createConfirmedBooking(request);

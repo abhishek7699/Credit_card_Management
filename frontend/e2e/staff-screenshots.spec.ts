@@ -69,7 +69,10 @@ function booking(bookingId: string, roomId: string, status: string, balanceDue: 
   return {
     bookingId,
     roomId,
-    guestName,
+    firstName: guestName.split(' ')[0],
+    lastName: guestName.split(' ').slice(1).join(' '),
+    govIdLast4: '1234',
+    dateOfBirth: '1990-05-17',
     guestPhone: '+1-555-0100',
     guestEmail: 'guest@example.com',
     visitingFrom: 'Austin, TX',
@@ -146,7 +149,7 @@ test('room panel: vacant room, booking form', async ({ page }) => {
   await signedInAsFrontDesk(page);
   await page.goto('/staff');
   await page.getByTestId('room-106').click();
-  await expect(page.getByLabel('Guest Name')).toBeVisible();
+  await expect(page.getByLabel('First Name')).toBeVisible();
   await shot(page, '03-panel-book-vacant-room.png');
 });
 

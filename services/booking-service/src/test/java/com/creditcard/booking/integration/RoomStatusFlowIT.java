@@ -129,7 +129,8 @@ class RoomStatusFlowIT {
         Room room = seedRoom(RoomStatus.VACANT_CLEAN);
         Booking booking = new Booking();
         booking.setRoomId(room.getId());
-        booking.setGuestName("Jane Doe");
+        booking.setFirstName("Jane");
+        booking.setLastName("Doe");
         booking.setGuestPhone("+1-555-0100");
         booking.setCheckIn(LocalDate.of(2027, 2, 1));
         booking.setCheckOut(LocalDate.of(2027, 2, 3));
@@ -181,7 +182,8 @@ class RoomStatusFlowIT {
         Room occupiedRoom = seedRoom(RoomStatus.VACANT_CLEAN);
         Booking confirmedToday = new Booking();
         confirmedToday.setRoomId(occupiedRoom.getId());
-        confirmedToday.setGuestName("Checked-In Guest");
+        confirmedToday.setFirstName("Checked-In");
+        confirmedToday.setLastName("Guest");
         confirmedToday.setGuestPhone("+1-555-0100");
         confirmedToday.setCheckIn(LocalDate.now().minusDays(1));
         confirmedToday.setCheckOut(LocalDate.now().plusDays(1));
@@ -195,7 +197,8 @@ class RoomStatusFlowIT {
         Room arrivingRoom = seedRoom(RoomStatus.VACANT_CLEAN);
         Booking arrivingToday = new Booking();
         arrivingToday.setRoomId(arrivingRoom.getId());
-        arrivingToday.setGuestName("Arriving Guest");
+        arrivingToday.setFirstName("Arriving");
+        arrivingToday.setLastName("Guest");
         arrivingToday.setGuestPhone("+1-555-0100");
         arrivingToday.setCheckIn(LocalDate.now());
         arrivingToday.setCheckOut(LocalDate.now().plusDays(2));
@@ -208,7 +211,8 @@ class RoomStatusFlowIT {
         Room futureRoom = seedRoom(RoomStatus.VACANT_CLEAN);
         Booking futureBooking = new Booking();
         futureBooking.setRoomId(futureRoom.getId());
-        futureBooking.setGuestName("Future Guest");
+        futureBooking.setFirstName("Future");
+        futureBooking.setLastName("Guest");
         futureBooking.setGuestPhone("+1-555-0100");
         futureBooking.setCheckIn(LocalDate.now().plusDays(5));
         futureBooking.setCheckOut(LocalDate.now().plusDays(7));

@@ -29,8 +29,20 @@ public class Booking {
     @Column(name = "room_id", nullable = false)
     private UUID roomId;
 
-    @Column(name = "guest_name", nullable = false, length = 200)
-    private String guestName;
+    @Column(name = "first_name", nullable = false, length = 100)
+    private String firstName;
+
+    @Column(name = "last_name", nullable = false, length = 100)
+    private String lastName;
+
+    /** Last 4 letters/digits of the guest's government ID (V14). Never a full ID number. Null only on
+     *  bookings made before this was collected. Sensitive: never logged (see {@link #toString()}). */
+    @Column(name = "gov_id_last4", length = 4)
+    private String govIdLast4;
+
+    /** Null only on bookings made before this was collected. Sensitive: never logged. */
+    @Column(name = "date_of_birth")
+    private LocalDate dateOfBirth;
 
     @Column(name = "guest_phone", nullable = false, length = 30)
     private String guestPhone;
@@ -135,8 +147,20 @@ public class Booking {
     public UUID getRoomId() { return roomId; }
     public void setRoomId(UUID roomId) { this.roomId = roomId; }
 
-    public String getGuestName() { return guestName; }
-    public void setGuestName(String guestName) { this.guestName = guestName; }
+    public String getFirstName() { return firstName; }
+    public void setFirstName(String firstName) { this.firstName = firstName; }
+
+    public String getLastName() { return lastName; }
+    public void setLastName(String lastName) { this.lastName = lastName; }
+
+    /** "First Last" -- what the room board shows. Derived, not stored. */
+    public String getGuestName() { return firstName + " " + lastName; }
+
+    public String getGovIdLast4() { return govIdLast4; }
+    public void setGovIdLast4(String govIdLast4) { this.govIdLast4 = govIdLast4; }
+
+    public LocalDate getDateOfBirth() { return dateOfBirth; }
+    public void setDateOfBirth(LocalDate dateOfBirth) { this.dateOfBirth = dateOfBirth; }
 
     public String getGuestPhone() { return guestPhone; }
     public void setGuestPhone(String guestPhone) { this.guestPhone = guestPhone; }
@@ -195,4 +219,11 @@ public class Booking {
     public Instant getCreatedAt() { return createdAt; }
 
     public Instant getUpdatedAt() { return updatedAt; }
+
+    /** Deliberately short: never prints the guest's ID digits, date of birth, phone or email. */
+    @Override
+    public String toString() {
+        return "Booking{id=" + id + ", roomId=" + roomId + ", status=" + status
+                + ", govIdLast4=****, dateOfBirth=****}";
+    }
 }

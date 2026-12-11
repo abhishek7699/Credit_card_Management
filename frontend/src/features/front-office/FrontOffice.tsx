@@ -10,6 +10,7 @@ import { GuestBookingForm, type GuestDetails } from './GuestBookingForm';
 import { RoomDetailDialog } from './RoomDetailDialog';
 import { SearchHero, type Dates } from './SearchHero';
 import { errorMessage } from './apiError';
+import { fieldErrors } from '../../components/fieldErrors';
 import { greetingFor } from './greeting';
 import { localIsoDate } from './format';
 import type { OfferRoom, RoomFilters } from './types';
@@ -135,7 +136,9 @@ export default function FrontOffice() {
                 room={selected}
                 onSubmit={handleBook}
                 submitting={booking.isLoading}
-                serverError={booking.error ? errorMessage(booking.error) : null}
+                serverError={bookingMessage(booking.error)}
+                serverFieldErrors={fieldErrors(booking.error)}
+                maxBirthDate={today}
               />
             </div>
             <div className="order-1 lg:sticky lg:top-4 lg:order-2">
@@ -168,4 +171,11 @@ function LoadingRooms() {
       ))}
     </div>
   );
+}
+
+/** One line above the submit button. When the server rejected specific fields they are shown next to
+ *  each field, so this just points the guest at them instead of a generic "something went wrong". */
+function bookingMessage(error: unknown): string | null {
+  if (!error) return null;
+  return Object.keys(fieldErrors(error)).length > 0 ? 'Please check the highlighted details.' : errorMessage(error);
 }

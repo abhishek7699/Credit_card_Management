@@ -27,7 +27,10 @@ test('guest searches, opens the booking form for room 101 and sees the confirmat
   await expect(form).toBeVisible();
   await expect(form.getByLabel('Card number')).toBeVisible();
 
-  await form.getByLabel('Full name').fill('Jane Candy-Smith');
+  await form.getByLabel('First name').fill('Jane');
+  await form.getByLabel('Last name').fill('Candy-Smith');
+  await form.getByLabel('Government ID (last 4 digits)').fill('1234');
+  await form.getByLabel('Date of birth').fill('1990-05-17');
   await form.getByLabel('Phone').fill('+15555550123');
   await form.getByLabel('Card number').fill('5102589999999913');
   await form.getByLabel('Expiry (MM/YY)').fill('10/50');

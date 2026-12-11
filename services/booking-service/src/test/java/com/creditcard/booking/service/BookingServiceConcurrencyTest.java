@@ -84,7 +84,7 @@ class BookingServiceConcurrencyTest {
         room = roomRepository.save(room);
 
         BookingRequest request = new BookingRequest(
-                room.getId(), LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 3), "Guest", "+1-555-0100",
+                room.getId(), LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 3), "Guest", "Test", "1234", LocalDate.of(1990, 5, 17), "+1-555-0100",
                 null, null, null, null, null, null, null);
 
         int attempts = 8;

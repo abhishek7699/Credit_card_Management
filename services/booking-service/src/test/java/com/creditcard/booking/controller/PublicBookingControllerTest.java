@@ -37,7 +37,7 @@ class PublicBookingControllerTest {
 
     private static final String VALID_BOOKING = """
             {"roomId":"%s","checkIn":"2030-01-10","checkOut":"2030-01-12",
-             "guestName":"Jane Doe","guestPhone":"+1-555-0100",
+             "firstName":"Jane","lastName":"Doe","govIdLast4":"1234","dateOfBirth":"1990-05-17","guestPhone":"+1-555-0100",
              "card":{"cardNumber":"5102589999999913","expiry":"10/50","cvv":"6173","cardholderName":"Jane Doe"}}
             """.formatted(UUID.randomUUID());
 
@@ -114,7 +114,7 @@ class PublicBookingControllerTest {
     }
 
     @Test
-    void book_missingGuestName_returns400() throws Exception {
+    void book_missingNames_returns400() throws Exception {
         String body = """
                 {"roomId":"%s","checkIn":"2030-01-10","checkOut":"2030-01-12","guestPhone":"+1-555-0100"}
                 """.formatted(UUID.randomUUID());
@@ -124,10 +124,25 @@ class PublicBookingControllerTest {
     }
 
     @Test
+    void book_badIdentityFields_return400WithAFieldErrorForEach() throws Exception {
+        String body = """
+                {"roomId":"%s","checkIn":"2030-01-10","checkOut":"2030-01-12",
+                 "firstName":"","lastName":"Doe","govIdLast4":"12","dateOfBirth":"2999-01-01","guestPhone":"+1-555-0100",
+                 "card":{"cardNumber":"5102589999999913","expiry":"10/50","cvv":"123","cardholderName":"Jane Doe"}}
+                """.formatted(UUID.randomUUID());
+
+        mockMvc.perform(post("/api/v1/public/bookings").contentType(APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.firstName").exists())
+                .andExpect(jsonPath("$.govIdLast4").exists())
+                .andExpect(jsonPath("$.dateOfBirth").exists());
+    }
+
+    @Test
     void book_missingCard_returns400AndNeverReachesTheService() throws Exception {
         String body = """
                 {"roomId":"%s","checkIn":"2030-01-10","checkOut":"2030-01-12",
-                 "guestName":"Jane Doe","guestPhone":"+1-555-0100"}
+                 "firstName":"Jane","lastName":"Doe","govIdLast4":"1234","dateOfBirth":"1990-05-17","guestPhone":"+1-555-0100"}
                 """.formatted(UUID.randomUUID());
 
         mockMvc.perform(post("/api/v1/public/bookings").contentType(APPLICATION_JSON).content(body))

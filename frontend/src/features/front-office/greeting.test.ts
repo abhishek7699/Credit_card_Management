@@ -52,12 +52,12 @@ test('falls back to a generic message for anything else', () => {
 
 test('validateGuestForm accepts a complete guest and an optional valid email', () => {
   expect(validateGuestForm({
-    guestName: 'Jane', guestPhone: '555', guestEmail: 'jane@example.com', adults: '2', children: '0',
+    firstName: '', lastName: '', govIdLast4: '', dateOfBirth: '', guestPhone: '555', guestEmail: 'jane@example.com', adults: '2', children: '0',
   })).toEqual({});
 });
 
 test('validateGuestForm flags a non-numeric child count', () => {
   expect(validateGuestForm({
-    guestName: 'Jane', guestPhone: '555', guestEmail: '', adults: '1', children: 'two',
+    firstName: '', lastName: '', govIdLast4: '', dateOfBirth: '', guestPhone: '555', guestEmail: '', adults: '1', children: 'two',
   })).toEqual({ children: 'Enter 0 or more' });
 });

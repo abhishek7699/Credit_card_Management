@@ -111,7 +111,10 @@ test.describe('desktop', () => {
     await page.goto('/');
     await search(page);
     await page.getByRole('button', { name: 'Book room 204' }).click();
-    await page.getByLabel('Full name').fill('Jane Candy-Smith');
+    await page.getByLabel('First name').fill('Jane');
+    await page.getByLabel('Last name').fill('Candy-Smith');
+    await page.getByLabel('Government ID (last 4 digits)').fill('1234');
+    await page.getByLabel('Date of birth').fill('1990-05-17');
     await page.getByLabel('Phone').fill('+15555550123');
     await page.getByLabel('Card number').fill('5102589999999913');
     await page.getByLabel('Expiry (MM/YY)').fill('10/50');
