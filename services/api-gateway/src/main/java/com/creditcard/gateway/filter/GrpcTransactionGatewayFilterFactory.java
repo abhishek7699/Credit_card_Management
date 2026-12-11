@@ -32,6 +32,15 @@ import java.util.concurrent.ExecutionException;
 public class GrpcTransactionGatewayFilterFactory
         extends AbstractGatewayFilterFactory<GrpcTransactionGatewayFilterFactory.Config> {
 
+    /**
+     * transaction-service sets this trailer (same two strings) when Mastercard Account Validation could not answer.
+     * That is a 503 about the card check, not a sign transaction-service is down, so it must not feed the circuit
+     * breaker the way a plain UNAVAILABLE does.
+     */
+    static final Metadata.Key<String> REJECT_REASON =
+            Metadata.Key.of("x-reject-reason", Metadata.ASCII_STRING_MARSHALLER);
+    static final String CARD_VALIDATION_UNAVAILABLE = "CARD_VALIDATION_UNAVAILABLE";
+
     static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
     static final Metadata.Key<String> IDEMPOTENCY_KEY_METADATA =
             Metadata.Key.of("idempotency-key", Metadata.ASCII_STRING_MARSHALLER);
@@ -116,10 +125,26 @@ public class GrpcTransactionGatewayFilterFactory
                 .onErrorResume(StatusRuntimeException.class, e -> handleGrpcError(exchange, e));
     }
 
+    private static boolean isCardValidationUnavailable(StatusRuntimeException e) {
+        Metadata trailers = Status.trailersFromThrowable(e);
+        return trailers != null && CARD_VALIDATION_UNAVAILABLE.equals(trailers.get(REJECT_REASON));
+    }
+
     private Mono<Void> handleGrpcError(ServerWebExchange exchange, StatusRuntimeException e) {
         Status.Code code = e.getStatus().getCode();
         return switch (code) {
-            case UNAVAILABLE, INTERNAL -> Mono.error(e);
+            case UNAVAILABLE -> isCardValidationUnavailable(e)
+                    ? writeJson(exchange, HttpStatus.SERVICE_UNAVAILABLE,
+                            Map.of("error", "Service Unavailable",
+                                    "message", e.getStatus().getDescription() != null
+                                            ? e.getStatus().getDescription() : "Card validation is temporarily unavailable"))
+                    : Mono.error(e);
+            case INTERNAL -> Mono.error(e);
+            // The card did not pass Mastercard Account Validation (transaction-service sends a fixed message).
+            case FAILED_PRECONDITION -> writeJson(exchange, HttpStatus.PAYMENT_REQUIRED,
+                    Map.of("error", "Payment Required",
+                            "message", e.getStatus().getDescription() != null
+                                    ? e.getStatus().getDescription() : "Card could not be verified"));
             case NOT_FOUND -> writeJson(exchange, HttpStatus.NOT_FOUND,
                     Map.of("error", "Not Found", "message", "Transaction not found"));
             case INVALID_ARGUMENT -> writeJson(exchange, HttpStatus.BAD_REQUEST,

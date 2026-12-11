@@ -245,6 +245,95 @@ class GrpcTransactionGatewayFilterFactoryTest {
                 .verify();
     }
 
+    // ── Mastercard Account Validation outcomes on a payment ───────────────────
+
+    private MockServerWebExchange initiateExchange() {
+        return MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/v1/transactions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-User-Role", "MERCHANT")
+                        .body(VALID_INITIATE_BODY));
+    }
+
+    private static StatusRuntimeException unavailableWithReason(String description, String reason) {
+        io.grpc.Metadata trailers = new io.grpc.Metadata();
+        trailers.put(GrpcTransactionGatewayFilterFactory.REJECT_REASON, reason);
+        Status status = description == null ? Status.UNAVAILABLE : Status.UNAVAILABLE.withDescription(description);
+        return status.asRuntimeException(trailers);
+    }
+
+    @Test
+    void initiate_cardNotMatched_returns402WithTheMessage() {
+        when(stub.initiateTransaction(any())).thenReturn(Futures.immediateFailedFuture(Status.FAILED_PRECONDITION
+                .withDescription("Card could not be verified with Mastercard.").asRuntimeException()));
+        MockServerWebExchange exchange = initiateExchange();
+
+        StepVerifier.create(initiateFilter().filter(exchange, chain)).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.PAYMENT_REQUIRED);
+        assertThat(exchange.getResponse().getBodyAsString().block())
+                .contains("Payment Required").contains("Card could not be verified with Mastercard.");
+    }
+
+    @Test
+    void initiate_cardNotMatchedWithoutADescription_returns402WithADefaultMessage() {
+        when(stub.initiateTransaction(any())).thenReturn(
+                Futures.immediateFailedFuture(Status.FAILED_PRECONDITION.asRuntimeException()));
+        MockServerWebExchange exchange = initiateExchange();
+
+        StepVerifier.create(initiateFilter().filter(exchange, chain)).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.PAYMENT_REQUIRED);
+        assertThat(exchange.getResponse().getBodyAsString().block()).contains("Card could not be verified");
+    }
+
+    @Test
+    void initiate_cardValidationUnavailable_returns503WithoutFeedingTheCircuitBreaker() {
+        when(stub.initiateTransaction(any())).thenReturn(Futures.immediateFailedFuture(unavailableWithReason(
+                "Card validation is temporarily unavailable. Please retry shortly.",
+                GrpcTransactionGatewayFilterFactory.CARD_VALIDATION_UNAVAILABLE)));
+        MockServerWebExchange exchange = initiateExchange();
+
+        // verifyComplete, not expectError: a Mono error would be counted by the transaction-service circuit breaker.
+        StepVerifier.create(initiateFilter().filter(exchange, chain)).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(exchange.getResponse().getBodyAsString().block())
+                .contains("Card validation is temporarily unavailable. Please retry shortly.");
+    }
+
+    @Test
+    void initiate_cardValidationUnavailableWithoutADescription_returns503WithADefaultMessage() {
+        when(stub.initiateTransaction(any())).thenReturn(Futures.immediateFailedFuture(unavailableWithReason(
+                null, GrpcTransactionGatewayFilterFactory.CARD_VALIDATION_UNAVAILABLE)));
+        MockServerWebExchange exchange = initiateExchange();
+
+        StepVerifier.create(initiateFilter().filter(exchange, chain)).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(exchange.getResponse().getBodyAsString().block()).contains("Card validation is temporarily unavailable");
+    }
+
+    @Test
+    void initiate_anyOtherUnavailable_stillPropagatesAsAnErrorForTheCircuitBreaker() {
+        when(stub.initiateTransaction(any())).thenReturn(Futures.immediateFailedFuture(
+                unavailableWithReason("down", "SOMETHING_ELSE")));
+
+        StepVerifier.create(initiateFilter().filter(initiateExchange(), chain))
+                .expectError(StatusRuntimeException.class)
+                .verify();
+    }
+
+    @Test
+    void initiate_plainUnavailable_stillPropagatesAsAnErrorForTheCircuitBreaker() {
+        when(stub.initiateTransaction(any())).thenReturn(
+                Futures.immediateFailedFuture(Status.UNAVAILABLE.asRuntimeException()));
+
+        StepVerifier.create(initiateFilter().filter(initiateExchange(), chain))
+                .expectError(StatusRuntimeException.class)
+                .verify();
+    }
+
     @Test
     void grpcNotFound_returns404() {
         when(stub.getTransaction(any())).thenReturn(
