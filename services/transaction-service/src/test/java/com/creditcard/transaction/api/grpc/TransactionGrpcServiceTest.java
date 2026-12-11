@@ -96,15 +96,23 @@ class TransactionGrpcServiceTest {
 
     @Test
     void theSeededTestCardAndMastercardsSandboxCardStillPass() {
-        when(transactionService.initiateTransaction(any(), any(), any(), any(), any(), any()))
+        when(transactionService.initiateTransaction(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new IdempotencyKeyService.StoredResult(UUID.randomUUID(), "PENDING"));
 
         transactionGrpcService.initiateTransaction(requestWith("4111111111111111", "12/30", "123"), responseObserver);
         transactionGrpcService.initiateTransaction(requestWith("5102589999999913", "10/50", "123"), responseObserver);
 
-        verify(transactionService).initiateTransaction(any(), eq("4111111111111111"), any(), any(), any(), any());
-        verify(transactionService).initiateTransaction(any(), eq("5102589999999913"), any(), any(), any(), any());
+        verify(transactionService).initiateTransaction(any(), eq("4111111111111111"), any(), any(), any(), any(), any());
+        verify(transactionService).initiateTransaction(any(), eq("5102589999999913"), any(), any(), any(), any(), any());
         verify(responseObserver, never()).onError(any());
+    }
+
+    @Test
+    void aComplaintFromTheMastercardCheckAboutTheCardDataIsABadRequest() {
+        when(cardValidationService.verifyForPayment(any(), any(), any(), any()))
+                .thenThrow(new IllegalArgumentException("expiry must be MM/YY"));
+
+        assertRejected(requestWith("5102589999999913", "10/50", "123"), "expiry must be MM/YY");
     }
 
     private void assertRejected(InitiateTransactionRequest request, String expectedMessage) {
@@ -117,7 +125,7 @@ class TransactionGrpcServiceTest {
         StatusRuntimeException thrown = (StatusRuntimeException) error.getValue();
         assertThat(thrown.getStatus().getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT);
         assertThat(thrown.getStatus().getDescription()).isEqualTo(expectedMessage);
-        verify(transactionService, never()).initiateTransaction(any(), any(), any(), any(), any(), any());
+        verify(transactionService, never()).initiateTransaction(any(), any(), any(), any(), any(), any(), any());
     }
 
     private static InitiateTransactionRequest requestWith(String cardNumber, String expiry, String cvv) {
@@ -133,22 +141,22 @@ class TransactionGrpcServiceTest {
 
     @Test
     void passesIdempotencyKeyFromCallContextToTransactionService() {
-        when(transactionService.initiateTransaction(any(), any(), any(), any(), any(), any()))
+        when(transactionService.initiateTransaction(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new IdempotencyKeyService.StoredResult(UUID.randomUUID(), "PENDING"));
 
         runWithIdempotencyKey("order-42", () -> transactionGrpcService.initiateTransaction(validRequest(), responseObserver));
 
-        verify(transactionService).initiateTransaction(eq("order-42"), any(), any(), any(), any(), any());
+        verify(transactionService).initiateTransaction(eq("order-42"), any(), any(), any(), any(), any(), any());
     }
 
     @Test
     void blankIdempotencyKeyIsTreatedAsAbsent() {
-        when(transactionService.initiateTransaction(any(), any(), any(), any(), any(), any()))
+        when(transactionService.initiateTransaction(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new IdempotencyKeyService.StoredResult(UUID.randomUUID(), "PENDING"));
 
         runWithIdempotencyKey("   ", () -> transactionGrpcService.initiateTransaction(validRequest(), responseObserver));
 
-        verify(transactionService).initiateTransaction(isNull(), any(), any(), any(), any(), any());
+        verify(transactionService).initiateTransaction(isNull(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -156,7 +164,7 @@ class TransactionGrpcServiceTest {
         runWithIdempotencyKey("k".repeat(256), () -> transactionGrpcService.initiateTransaction(validRequest(), responseObserver));
 
         verify(responseObserver).onError(any(StatusRuntimeException.class));
-        verify(transactionService, never()).initiateTransaction(any(), any(), any(), any(), any(), any());
+        verify(transactionService, never()).initiateTransaction(any(), any(), any(), any(), any(), any(), any());
     }
 
     private static InitiateTransactionRequest validRequest() {
@@ -184,7 +192,7 @@ class TransactionGrpcServiceTest {
     @Test
     void shouldReturnTransactionIdAndPendingStatusForValidRequest() {
         UUID txId = UUID.randomUUID();
-        when(transactionService.initiateTransaction(any(), any(), any(), any(), any(), any())).thenReturn(new IdempotencyKeyService.StoredResult(txId, "PENDING"));
+        when(transactionService.initiateTransaction(any(), any(), any(), any(), any(), any(), any())).thenReturn(new IdempotencyKeyService.StoredResult(txId, "PENDING"));
 
         InitiateTransactionRequest request = InitiateTransactionRequest.newBuilder()
                 .setCardNumber("4111111111111111")
@@ -208,7 +216,7 @@ class TransactionGrpcServiceTest {
 
     @Test
     void shouldCallTransactionServiceWithCardNumberAndFields() {
-        when(transactionService.initiateTransaction(any(), any(), any(), any(), any(), any()))
+        when(transactionService.initiateTransaction(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new IdempotencyKeyService.StoredResult(UUID.randomUUID(), "PENDING"));
 
         InitiateTransactionRequest request = InitiateTransactionRequest.newBuilder()
@@ -228,6 +236,7 @@ class TransactionGrpcServiceTest {
                 eq("John Smith"),
                 any(),
                 eq("EUR"),
+                any(),
                 any()
         );
     }
@@ -244,7 +253,7 @@ class TransactionGrpcServiceTest {
 
         ArgumentCaptor<Throwable> errorCaptor = ArgumentCaptor.forClass(Throwable.class);
         verify(responseObserver).onError(errorCaptor.capture());
-        verify(transactionService, never()).initiateTransaction(any(), any(), any(), any(), any(), any());
+        verify(transactionService, never()).initiateTransaction(any(), any(), any(), any(), any(), any(), any());
         assertThat(errorCaptor.getValue()).isInstanceOf(StatusRuntimeException.class);
     }
 
@@ -259,7 +268,7 @@ class TransactionGrpcServiceTest {
         transactionGrpcService.initiateTransaction(request, responseObserver);
 
         verify(responseObserver).onError(any(StatusRuntimeException.class));
-        verify(transactionService, never()).initiateTransaction(any(), any(), any(), any(), any(), any());
+        verify(transactionService, never()).initiateTransaction(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -273,7 +282,7 @@ class TransactionGrpcServiceTest {
         transactionGrpcService.initiateTransaction(request, responseObserver);
 
         verify(responseObserver).onError(any(StatusRuntimeException.class));
-        verify(transactionService, never()).initiateTransaction(any(), any(), any(), any(), any(), any());
+        verify(transactionService, never()).initiateTransaction(any(), any(), any(), any(), any(), any(), any());
     }
 
     // ── getTransaction ─────────────────────────────────────────────────────────
@@ -382,7 +391,7 @@ class TransactionGrpcServiceTest {
         transactionGrpcService.initiateTransaction(request, responseObserver);
 
         verify(responseObserver).onError(any(StatusRuntimeException.class));
-        verify(transactionService, never()).initiateTransaction(any(), any(), any(), any(), any(), any());
+        verify(transactionService, never()).initiateTransaction(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -452,7 +461,7 @@ class TransactionGrpcServiceTest {
 
     @Test
     void shouldReturnInternalErrorWhenServiceThrows() {
-        when(transactionService.initiateTransaction(any(), any(), any(), any(), any(), any()))
+        when(transactionService.initiateTransaction(any(), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new RuntimeException("Vault down"));
 
         InitiateTransactionRequest request = InitiateTransactionRequest.newBuilder()

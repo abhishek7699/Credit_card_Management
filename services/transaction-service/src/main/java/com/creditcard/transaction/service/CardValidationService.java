@@ -1,7 +1,9 @@
 package com.creditcard.transaction.service;
 
 import com.creditcard.mastercard.developers.AccountValidationClient;
+import com.creditcard.mastercard.developers.AccountValidationUnavailableException;
 import java.time.LocalDateTime;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -39,6 +41,25 @@ public class CardValidationService {
         this.referencePrefix = referencePrefix;
     }
 
+    /** True when the real Mastercard call is switched on ({@code card-validation.enabled=true}). */
+    public boolean enabled() {
+        return client != null;
+    }
+
+    /**
+     * The check for a payment (POST /api/v1/transactions and the checkout charge). Runs only for a Mastercard card
+     * (BIN 51-55 or 2221-2720) and only when the switch is on. Otherwise it returns empty, meaning "not checked":
+     * a Visa goes straight on, and with the switch off no fake reference is produced.
+     *
+     * @throws AccountValidationUnavailableException when Mastercard cannot answer; the caller must reject, never approve
+     */
+    public Optional<Outcome> verifyForPayment(String cardNumber, String expiryMmYy, String cvc, String cardholderName) {
+        if (!enabled() || !MastercardBin.matches(cardNumber)) {
+            return Optional.empty();
+        }
+        return Optional.of(validate(cardNumber, expiryMmYy, cvc, cardholderName));
+    }
+
     /**
      * @throws IllegalArgumentException (fixed message, never the value) for malformed card data
      * @throws com.creditcard.mastercard.developers.AccountValidationUnavailableException when Mastercard cannot answer
@@ -60,9 +81,18 @@ public class CardValidationService {
         }
 
         String referenceId = referencePrefix + suffix;
-        AccountValidationClient.Validation result = client.validate(
-                AccountValidationClient.Request.fromCard(referenceId, cardNumber, expiryMmYy, cvc, cardholderName),
-                LocalDateTime.now());
+        AccountValidationClient.Validation result;
+        try {
+            result = client.validate(
+                    AccountValidationClient.Request.fromCard(referenceId, cardNumber, expiryMmYy, cvc, cardholderName),
+                    LocalDateTime.now());
+        } catch (AccountValidationUnavailableException e) {
+            // Fail closed (the caller rejects). The exception message never holds card data. The correlation id is
+            // Mastercard's, from the response; it is null when there was no response (timeout, connection failure).
+            log.warn("Card validation unavailable referenceId={} mastercardCorrelationId={}: {}",
+                    referenceId, e.getCorrelationId(), e.getMessage());
+            throw e;
+        }
         Status status = result.approved() ? Status.MATCHED : Status.NOT_MATCHED;
         log.info("Card validation {} referenceId={}", status, referenceId);
         return new Outcome(status, referenceId, last4);

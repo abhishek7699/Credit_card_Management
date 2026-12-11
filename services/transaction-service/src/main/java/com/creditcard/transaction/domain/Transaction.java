@@ -36,6 +36,11 @@ public class Transaction {
     @Column(name = "merchant_id")
     private String merchantId;
 
+    // Mastercard Account Validation: OUR reference id for the call (e.g. AVM_...). Never card data.
+    // Null when the card was not checked (not a Mastercard card, or the switch is off).
+    @Column(name = "card_validation_reference", length = 64)
+    private String cardValidationReference;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private TransactionStatus status = TransactionStatus.PENDING;
@@ -99,6 +104,8 @@ public class Transaction {
 
     public String getMerchantId() { return merchantId; }
     public void setMerchantId(String merchantId) { this.merchantId = merchantId; }
+    public String getCardValidationReference() { return cardValidationReference; }
+    public void setCardValidationReference(String cardValidationReference) { this.cardValidationReference = cardValidationReference; }
 
     public Long getVersion() { return version; }
     public void setVersion(Long version) { this.version = version; }

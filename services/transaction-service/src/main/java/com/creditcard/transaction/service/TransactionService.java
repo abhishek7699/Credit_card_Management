@@ -59,13 +59,29 @@ public class TransactionService {
     public IdempotencyKeyService.StoredResult initiateTransaction(
             String idempotencyKey, String rawCardNumber, String cardholderName,
             BigDecimal amount, String currencyCode, String merchantId) {
+        return initiateTransaction(idempotencyKey, rawCardNumber, cardholderName, amount, currencyCode, merchantId, null);
+    }
+
+    /**
+     * @param cardValidationReference our reference id for the Mastercard Account Validation call that cleared this
+     *                                card, or null when the card was not checked. Stored as is; never card data.
+     */
+    public IdempotencyKeyService.StoredResult initiateTransaction(
+            String idempotencyKey, String rawCardNumber, String cardholderName,
+            BigDecimal amount, String currencyCode, String merchantId, String cardValidationReference) {
         return idempotencyKeyService.executeOnce(idempotencyKey, () -> new IdempotencyKeyService.StoredResult(
-                initiateTransaction(rawCardNumber, cardholderName, amount, currencyCode, merchantId),
+                initiateTransaction(rawCardNumber, cardholderName, amount, currencyCode, merchantId, cardValidationReference),
                 TransactionStatus.PENDING.name()));
     }
 
     @Transactional
     public UUID initiateTransaction(String rawCardNumber, String cardholderName, BigDecimal amount, String currencyCode, String merchantId) {
+        return initiateTransaction(rawCardNumber, cardholderName, amount, currencyCode, merchantId, null);
+    }
+
+    @Transactional
+    public UUID initiateTransaction(String rawCardNumber, String cardholderName, BigDecimal amount, String currencyCode,
+                                    String merchantId, String cardValidationReference) {
         // Tokenize raw PAN via Vault — raw PAN reference is dropped after this call
         TokenResult tokenResult = tokenizationService.tokenize(rawCardNumber);
 
@@ -76,6 +92,7 @@ public class TransactionService {
         tx.setAmount(amount);
         tx.setCurrencyCode(currencyCode);
         tx.setMerchantId(merchantId.isBlank() ? null : merchantId);
+        tx.setCardValidationReference(cardValidationReference);
         tx.setStatus(TransactionStatus.PENDING);
 
         Transaction saved = transactionRepository.save(tx);

@@ -26,6 +26,8 @@ public final class AccountValidationClient {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final DateTimeFormatter LOCAL_DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(30);
+    /** Mastercard returns this on its API responses; it is what their support asks for. */
+    static final String CORRELATION_ID_HEADER = "x-mc-correlation-id";
 
     private final MastercardDevelopersConfig config;
     private final Duration requestTimeout;
@@ -40,8 +42,15 @@ public final class AccountValidationClient {
         this.requestTimeout = requestTimeout;
     }
 
-    /** HTTP status and raw body, exactly as the sandbox returned them. */
-    public record Result(int status, String body) {}
+    /**
+     * HTTP status and raw body, exactly as the sandbox returned them, plus Mastercard's correlation id header
+     * ({@value #CORRELATION_ID_HEADER}) when the response had one.
+     */
+    public record Result(int status, String body, String correlationId) {
+        public Result(int status, String body) {
+            this(status, body, null);
+        }
+    }
 
     /**
      * What Mastercard said. {@code approved} is true only when the issuer approved the account (network code
@@ -111,7 +120,7 @@ public final class AccountValidationClient {
     private Result send(Request request, LocalDateTime now) throws IOException, InterruptedException {
         String body = buildBody(request, now);
         HttpResponse<String> response = http.send(buildRequest(body), HttpResponse.BodyHandlers.ofString());
-        return new Result(response.statusCode(), response.body());
+        return new Result(response.statusCode(), response.body(), response.headers().firstValue(CORRELATION_ID_HEADER).orElse(null));
     }
 
     /**
@@ -138,7 +147,8 @@ public final class AccountValidationClient {
             return new Validation(referenceId, false, null);
         }
         if (result.status() != 200) {
-            throw new AccountValidationUnavailableException("Account Validation returned HTTP " + result.status());
+            throw new AccountValidationUnavailableException(
+                    "Account Validation returned HTTP " + result.status(), result.correlationId());
         }
         try {
             JsonNode root = JSON.readTree(result.body());
@@ -148,7 +158,8 @@ public final class AccountValidationClient {
             boolean approved = "00".equals(code) && "MATCHED".equals(cvc) && !"NOT_MATCHED".equals(name);
             return new Validation(referenceId, approved, code.isEmpty() ? null : code);
         } catch (IOException e) {
-            throw new AccountValidationUnavailableException("Account Validation returned an unreadable body");
+            throw new AccountValidationUnavailableException(
+                    "Account Validation returned an unreadable body", result.correlationId());
         }
     }
 
