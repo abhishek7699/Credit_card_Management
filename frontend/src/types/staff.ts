@@ -53,7 +53,12 @@ export interface Charge {
 /** Guest-detail fields recorded at booking (FR-017/FR-018) -- visible on a
  *  booking's own detail both before and after check-in (FR-023). */
 export interface GuestDetails {
-  guestName: string;
+  firstName: string;
+  lastName: string;
+  /** Last 4 of the guest's government ID and date of birth. The backend sends them only to front
+   *  desk and admin (and not at all for bookings made before they were collected); absent otherwise. */
+  govIdLast4?: string | null;
+  dateOfBirth?: string | null;
   guestPhone: string;
   guestEmail: string | null;
   visitingFrom: string | null;
@@ -83,11 +88,14 @@ export interface CardDetails {
 }
 
 /** Submitted straight to the API — no card, of any kind, at this step (FR-017).
- *  guestName/guestPhone/checkIn/checkOut are required; every other field is
+ *  firstName/lastName/govIdLast4/dateOfBirth/guestPhone/checkIn/checkOut are required; every other field is
  *  optional (FR-018) and simply omitted from the request body when blank. */
 export interface BookingFormValues {
   roomId: string;
-  guestName: string;
+  firstName: string;
+  lastName: string;
+  govIdLast4: string;
+  dateOfBirth: string;
   guestPhone: string;
   checkIn: string;
   checkOut: string;

@@ -81,6 +81,7 @@ public class BookingService {
     private final IdempotencyKeyService idempotencyKeyService;
     private final CheckoutPaymentLedger checkoutPaymentLedger;
     private final String merchantId;
+    private final GuestIdentityPolicy guestIdentityPolicy;
 
     public BookingService(BookingRepository bookingRepository,
                            RoomRepository roomRepository,
@@ -91,7 +92,8 @@ public class BookingService {
                            TransactionServiceGrpc.TransactionServiceBlockingStub transactionServiceBlockingStub,
                            IdempotencyKeyService idempotencyKeyService,
                            CheckoutPaymentLedger checkoutPaymentLedger,
-                           @Value("${booking.merchant-id}") String merchantId) {
+                           @Value("${booking.merchant-id}") String merchantId,
+                           GuestIdentityPolicy guestIdentityPolicy) {
         this.bookingRepository = bookingRepository;
         this.roomRepository = roomRepository;
         this.bookingRoomNightRepository = bookingRoomNightRepository;
@@ -102,6 +104,7 @@ public class BookingService {
         this.idempotencyKeyService = idempotencyKeyService;
         this.checkoutPaymentLedger = checkoutPaymentLedger;
         this.merchantId = merchantId;
+        this.guestIdentityPolicy = guestIdentityPolicy;
     }
 
     /**
@@ -152,6 +155,7 @@ public class BookingService {
         if (!request.checkOut().isAfter(request.checkIn())) {
             throw new InvalidDateRangeException(request.checkIn(), request.checkOut());
         }
+        guestIdentityPolicy.validate(request.dateOfBirth(), LocalDate.now());
         Room room = roomRepository.findById(request.roomId())
                 .orElseThrow(() -> new RoomNotFoundException(request.roomId()));
         String notBookable = RoomBookingRules.reasonNotBookable(room, request.checkIn(), LocalDate.now());
@@ -164,7 +168,10 @@ public class BookingService {
 
         Booking booking = new Booking();
         booking.setRoomId(room.getId());
-        booking.setGuestName(request.guestName());
+        booking.setFirstName(request.firstName().trim());
+        booking.setLastName(request.lastName().trim());
+        booking.setGovIdLast4(request.govIdLast4());
+        booking.setDateOfBirth(request.dateOfBirth());
         booking.setGuestPhone(request.guestPhone());
         booking.setGuestEmail(request.guestEmail());
         booking.setVisitingFrom(request.visitingFrom());

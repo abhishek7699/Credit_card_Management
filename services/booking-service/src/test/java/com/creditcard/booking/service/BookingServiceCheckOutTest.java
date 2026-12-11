@@ -122,7 +122,7 @@ class BookingServiceCheckOutTest {
                 checkoutPaymentAttemptRepository, unmatchedPaymentOutcomeRepository);
         return new BookingService(bookingRepository, roomRepository, bookingRoomNightRepository,
                 processedEventRepository, chargeRepository, checkoutPaymentAttemptRepository, stub,
-                idempotencyKeyService, ledger, "HOTEL-001");
+                idempotencyKeyService, ledger, "HOTEL-001", new GuestIdentityPolicy(18));
     }
 
     /** {@code legacyRoomPaymentTransactionId} is set so the room cost cancels back out of the balance,
@@ -131,7 +131,8 @@ class BookingServiceCheckOutTest {
         Booking booking = new Booking();
         ReflectionTestUtils.setField(booking, "id", bookingId);
         booking.setRoomId(UUID.randomUUID());
-        booking.setGuestName("Jane Doe");
+        booking.setFirstName("Jane");
+        booking.setLastName("Doe");
         booking.setGuestPhone("+1-555-0100");
         booking.setCheckIn(LocalDate.of(2026, 11, 1));
         booking.setCheckOut(LocalDate.of(2026, 11, 3));

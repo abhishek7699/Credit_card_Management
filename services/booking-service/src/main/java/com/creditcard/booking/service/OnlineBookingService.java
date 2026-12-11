@@ -33,17 +33,20 @@ public class OnlineBookingService {
     private final BookingService bookingService;
     private final RoomRepository roomRepository;
     private final OnlineBookingPolicy policy;
+    private final GuestIdentityPolicy guestIdentityPolicy;
     private final CardValidationService cardValidationService;
 
     public OnlineBookingService(RoomAvailabilityService roomAvailabilityService,
                                 BookingService bookingService,
                                 RoomRepository roomRepository,
                                 OnlineBookingPolicy policy,
+                                GuestIdentityPolicy guestIdentityPolicy,
                                 CardValidationService cardValidationService) {
         this.roomAvailabilityService = roomAvailabilityService;
         this.bookingService = bookingService;
         this.roomRepository = roomRepository;
         this.policy = policy;
+        this.guestIdentityPolicy = guestIdentityPolicy;
         this.cardValidationService = cardValidationService;
     }
 
@@ -90,6 +93,7 @@ public class OnlineBookingService {
     public PublicBookingResponse book(PublicBookingRequest request, LocalDate today) {
         policy.validate(request.checkIn(), request.checkOut(), today);
         checkCapacity(request);
+        guestIdentityPolicy.validate(request.dateOfBirth(), today);
         CardValidationResult cardCheck = cardValidationService.validate(request.card());
         Booking booking = bookingService.createConfirmedBookingWithSource(
                 request.toBookingRequest(), BookingSource.ONLINE, cardCheck);

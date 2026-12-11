@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import { GuestBookingForm } from './GuestBookingForm';
@@ -20,7 +20,6 @@ test('blocks submit and shows field errors when required details are missing', a
 
   await userEvent.click(screen.getByRole('button', { name: 'Confirm booking' }));
 
-  expect(screen.getByText('Enter your name')).toBeInTheDocument();
   expect(screen.getByText('Enter a phone number')).toBeInTheDocument();
   expect(screen.getByText('Card number is required')).toBeInTheDocument();
   expect(screen.getByText('Expiry date is required')).toBeInTheDocument();
@@ -33,7 +32,7 @@ test('blocks submit on a malformed card, without sending anything', async () => 
   const onSubmit = vi.fn();
   render(<GuestBookingForm room={room} onSubmit={onSubmit} submitting={false} serverError={null} />);
 
-  await userEvent.type(screen.getByLabelText('Full name'), 'Jane');
+  await userEvent.type(screen.getByLabelText('First name'), 'Jane');
   await userEvent.type(screen.getByLabelText('Phone'), '555');
   await fillCard({ number: '1234', expiry: '1050', cvv: '12' });
   await userEvent.click(screen.getByRole('button', { name: 'Confirm booking' }));
@@ -55,7 +54,7 @@ test('rejects a malformed email and a zero adult count', async () => {
   const onSubmit = vi.fn();
   render(<GuestBookingForm room={room} onSubmit={onSubmit} submitting={false} serverError={null} />);
 
-  await userEvent.type(screen.getByLabelText('Full name'), 'Jane');
+  await userEvent.type(screen.getByLabelText('First name'), 'Jane');
   await userEvent.type(screen.getByLabelText('Phone'), '555');
   await fillCard();
   await userEvent.type(screen.getByLabelText('Email (optional)'), 'not-an-email');
@@ -72,7 +71,10 @@ test('submits trimmed details, with a blank email sent as null', async () => {
   const onSubmit = vi.fn();
   render(<GuestBookingForm room={room} onSubmit={onSubmit} submitting={false} serverError={null} />);
 
-  await userEvent.type(screen.getByLabelText('Full name'), '  Jane Doe  ');
+  await userEvent.type(screen.getByLabelText('First name'), '  Jane ');
+  await userEvent.type(screen.getByLabelText('Last name'), ' Candy-Smith  ');
+  await userEvent.type(screen.getByLabelText('Government ID (last 4 digits)'), 'ab12');
+  fireEvent.change(screen.getByLabelText('Date of birth'), { target: { value: '1990-05-17' } });
   await userEvent.type(screen.getByLabelText('Phone'), ' +1 555 0100 ');
   await userEvent.clear(screen.getByLabelText('Children'));
   await userEvent.type(screen.getByLabelText('Children'), '2');
@@ -80,7 +82,10 @@ test('submits trimmed details, with a blank email sent as null', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Confirm booking' }));
 
   expect(onSubmit).toHaveBeenCalledWith({
-    guestName: 'Jane Doe',
+    firstName: 'Jane',
+    lastName: 'Candy-Smith',
+    govIdLast4: 'ab12',
+    dateOfBirth: '1990-05-17',
     guestPhone: '+1 555 0100',
     guestEmail: null,
     adults: 1,
@@ -95,4 +100,52 @@ test('shows the server message and disables submit while submitting', () => {
 
   expect(screen.getByRole('alert')).toHaveTextContent('Room is taken');
   expect(screen.getByRole('button', { name: 'Confirming…' })).toBeDisabled();
+});
+
+test('the ID field takes at most 4 characters, and the date of birth cannot be in the future', async () => {
+  render(<GuestBookingForm room={room} onSubmit={vi.fn()} submitting={false} serverError={null} maxBirthDate="2026-12-10" />);
+
+  const id = screen.getByLabelText('Government ID (last 4 digits)');
+  await userEvent.type(id, '123456');
+
+  expect(id).toHaveValue('1234');
+  expect(id).toHaveAttribute('maxlength', '4');
+  expect(screen.getByLabelText('Date of birth')).toHaveAttribute('max', '2026-12-10');
+  expect(screen.getByLabelText('Date of birth')).toHaveAttribute('type', 'date');
+});
+
+test('sends the new identity fields as typed, with no client-side judgement of them', async () => {
+  const onSubmit = vi.fn();
+  render(<GuestBookingForm room={room} onSubmit={onSubmit} submitting={false} serverError={null} />);
+
+  await userEvent.type(screen.getByLabelText('Phone'), '555');
+  await userEvent.type(screen.getByLabelText('Government ID (last 4 digits)'), 'x');
+  await fillCard();
+  await userEvent.click(screen.getByRole('button', { name: 'Confirm booking' }));
+
+  // Missing names / DOB and a 1-character ID are the server's call, not the form's.
+  expect(onSubmit).toHaveBeenCalledWith(
+    expect.objectContaining({ firstName: '', lastName: '', govIdLast4: 'x', dateOfBirth: '' }),
+  );
+});
+
+test('shows the server\'s message next to each rejected field', () => {
+  render(
+    <GuestBookingForm
+      room={room}
+      onSubmit={vi.fn()}
+      submitting={false}
+      serverError="Please check the highlighted details."
+      serverFieldErrors={{
+        firstName: 'must not be blank',
+        govIdLast4: 'Must be exactly 4 letters or digits',
+        dateOfBirth: 'The guest must be at least 18 years old',
+      }}
+    />,
+  );
+
+  expect(screen.getByText('must not be blank')).toBeInTheDocument();
+  expect(screen.getByText('Must be exactly 4 letters or digits')).toBeInTheDocument();
+  expect(screen.getByText('The guest must be at least 18 years old')).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('Please check the highlighted details.');
 });

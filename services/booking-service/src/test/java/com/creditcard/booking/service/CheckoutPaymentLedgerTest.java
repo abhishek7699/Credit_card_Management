@@ -64,7 +64,7 @@ class CheckoutPaymentLedgerTest {
     void setUp() {
         ledger = new CheckoutPaymentLedger(bookingRepository, roomRepository, attempts, unmatched);
         bookingService = new BookingService(bookingRepository, roomRepository, null, processedEvents, null,
-                attempts, null, null, ledger, "HOTEL-001");
+                attempts, null, null, ledger, "HOTEL-001", new GuestIdentityPolicy(18));
         bookingId = UUID.randomUUID();
         roomId = UUID.randomUUID();
     }

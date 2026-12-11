@@ -2,7 +2,10 @@ import { expect, test } from 'vitest';
 import { validateBookingForm, validateCardFields, type BookingFormState, type CardFormState } from './validation';
 
 const VALID: BookingFormState = {
-  guestName: 'Jane Doe',
+  firstName: 'Jane',
+  lastName: 'Doe',
+  govIdLast4: '1234',
+  dateOfBirth: '1990-05-17',
   guestPhone: '+1-555-0100',
   checkIn: '2026-12-01',
   checkOut: '2026-12-03',
@@ -34,8 +37,8 @@ test('a fully valid form with every optional field filled in has no errors', () 
   ).toEqual({});
 });
 
-test('whitespace-only guest name is treated as missing', () => {
-  expect(validateBookingForm({ ...VALID, guestName: '   ' }).guestName).toBeDefined();
+test('identity fields are not checked on the client: the server decides', () => {
+  expect(validateBookingForm({ ...VALID, firstName: '', lastName: '', govIdLast4: 'x', dateOfBirth: '' })).toEqual({});
 });
 
 test('whitespace-only guest phone is treated as missing', () => {

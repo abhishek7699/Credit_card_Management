@@ -31,7 +31,7 @@ test('login, book a room, confirm, check in, board shows OCCUPIED', async ({ pag
   let roomNumber: string | null = null;
   for (let i = 0; i < vacantCount; i++) {
     await vacantRooms.nth(i).click();
-    const isBookable = await page.getByLabel('Guest Name').isVisible({ timeout: 2_000 }).catch(() => false);
+    const isBookable = await page.getByLabel('First Name').isVisible({ timeout: 2_000 }).catch(() => false);
     if (isBookable) {
       roomNumber = await vacantRooms.nth(i).getAttribute('data-testid');
       break;
@@ -47,7 +47,10 @@ test('login, book a room, confirm, check in, board shows OCCUPIED', async ({ pag
   tomorrow.setDate(tomorrow.getDate() + 1);
   const isoDate = (d: Date) => d.toISOString().slice(0, 10);
 
-  await page.getByLabel('Guest Name').fill('Playwright Smoke Guest');
+  await page.getByLabel('First Name').fill('Playwright');
+  await page.getByLabel('Last Name').fill('Smoke Guest');
+  await page.getByLabel('Government ID').fill('1234');
+  await page.getByLabel('Date of Birth').fill('1990-05-17');
   await page.getByLabel('Phone').fill('+15555550199');
   await page.getByLabel('Check-in').fill(isoDate(today));
   await page.getByLabel('Check-out').fill(isoDate(tomorrow));

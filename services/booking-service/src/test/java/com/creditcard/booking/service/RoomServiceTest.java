@@ -75,7 +75,8 @@ class RoomServiceTest {
         Booking booking = new Booking();
         ReflectionTestUtils.setField(booking, "id", UUID.randomUUID());
         booking.setRoomId(roomId);
-        booking.setGuestName("Jane Doe");
+        booking.setFirstName("Jane");
+        booking.setLastName("Doe");
         booking.setCheckIn(LocalDate.of(2026, 12, 1));
         booking.setCheckOut(LocalDate.of(2026, 12, 3));
         booking.setStatus(BookingStatus.CHECKED_IN);
@@ -87,7 +88,8 @@ class RoomServiceTest {
         Booking booking = new Booking();
         ReflectionTestUtils.setField(booking, "id", UUID.randomUUID());
         booking.setRoomId(roomId);
-        booking.setGuestName("John Smith");
+        booking.setFirstName("John");
+        booking.setLastName("Smith");
         booking.setCheckIn(LocalDate.now());
         booking.setCheckOut(LocalDate.now().plusDays(2));
         booking.setStatus(BookingStatus.CONFIRMED);

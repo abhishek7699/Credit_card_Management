@@ -4,7 +4,8 @@ import { GuestDetails } from './GuestDetails';
 import type { GuestDetails as GuestDetailsType } from '../../types/staff';
 
 const MINIMAL: GuestDetailsType = {
-  guestName: 'Jane Doe',
+  firstName: 'Jane',
+  lastName: 'Doe',
   guestPhone: '+1-555-0100',
   guestEmail: null,
   visitingFrom: null,
@@ -61,3 +62,20 @@ test('omits the children clause entirely when zero', () => {
   render(<GuestDetails guest={{ ...MINIMAL, adults: 1, children: 0 }} />);
   expect(screen.getByText(/^1 adult$/i)).toBeInTheDocument();
 });
+
+test('shows the ID as ****1234 and the date of birth when the server sent them', () => {
+  render(<GuestDetails guest={{ ...MINIMAL, govIdLast4: '1234', dateOfBirth: '1990-05-17' }} />);
+
+  expect(screen.getByText('Jane Doe')).toBeInTheDocument();
+  expect(screen.getByText('****1234')).toBeInTheDocument();
+  expect(screen.queryByText('1234')).not.toBeInTheDocument();
+  expect(screen.getByText('1990-05-17')).toBeInTheDocument();
+});
+
+test('shows no ID or date of birth when the server left them out (housekeeping, or an older booking)', () => {
+  render(<GuestDetails guest={{ ...MINIMAL, govIdLast4: null, dateOfBirth: null }} />);
+
+  expect(screen.queryByText(/government id/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/date of birth/i)).not.toBeInTheDocument();
+});
+

@@ -1,6 +1,8 @@
 package com.creditcard.booking.exception;
 
+import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -21,6 +23,26 @@ public class GlobalExceptionHandler {
             errors.put(fe.getField(), fe.getDefaultMessage());
         }
         return errors;
+    }
+
+    @ExceptionHandler(GuestIdentityException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public Map<String, String> handleGuestIdentity(GuestIdentityException ex) {
+        return Map.of(ex.getField(), ex.getMessage());
+    }
+
+    /** A body that is not valid JSON for the request (e.g. dateOfBirth "abc"). Names the field but
+     *  never echoes the submitted value, which may be a date of birth. */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public Map<String, String> handleUnreadable(HttpMessageNotReadableException ex) {
+        if (ex.getCause() instanceof InvalidFormatException ife && !ife.getPath().isEmpty()) {
+            String field = ife.getPath().get(ife.getPath().size() - 1).getFieldName();
+            if (field != null) {
+                return Map.of(field, "Invalid value");
+            }
+        }
+        return Map.of("error", "Malformed request body");
     }
 
     @ExceptionHandler(InvalidDateRangeException.class)

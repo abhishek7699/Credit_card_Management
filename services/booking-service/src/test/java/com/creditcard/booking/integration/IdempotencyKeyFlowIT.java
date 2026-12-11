@@ -139,7 +139,7 @@ class IdempotencyKeyFlowIT {
                   "roomId": "%s",
                   "checkIn": "2027-03-01",
                   "checkOut": "2027-03-03",
-                  "guestName": "Jane Doe",
+                  "firstName":"Jane","lastName":"Doe","govIdLast4":"1234","dateOfBirth":"1990-05-17",
                   "guestPhone": "555-0100"
                 }
                 """.formatted(room.getId());

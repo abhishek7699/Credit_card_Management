@@ -110,7 +110,7 @@ class BookingCircuitBreakerIntegrationTest {
                 .header(HttpHeaders.AUTHORIZATION, auth)
                 .header("Content-Type", "application/json")
                 .bodyValue("{\"roomId\":\"11111111-1111-1111-1111-111111111111\","
-                        + "\"checkIn\":\"2026-12-01\",\"checkOut\":\"2026-12-03\",\"guestName\":\"Jane\","
+                        + "\"checkIn\":\"2026-12-01\",\"checkOut\":\"2026-12-03\",\"firstName\":\"Jane\",\"lastName\":\"-\",\"govIdLast4\":\"1234\",\"dateOfBirth\":\"1990-05-17\","
                         + "\"card\":{\"cardNumber\":\"4111111111111111\",\"expiry\":\"12/28\","
                         + "\"cvv\":\"123\",\"cardholderName\":\"Jane\"}}")
                 .exchange()

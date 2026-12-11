@@ -1,4 +1,5 @@
 import type { GuestDetails as GuestDetailsType } from '../../types/staff';
+import { fullName, maskedId } from './guestName';
 
 interface GuestDetailsProps {
   guest: GuestDetailsType;
@@ -13,8 +14,20 @@ export function GuestDetails({ guest }: GuestDetailsProps) {
     <dl className="mb-5 grid grid-cols-2 gap-x-4 gap-y-3 text-base text-gray-900">
       <div className="col-span-2">
         <dt className="text-sm text-gray-500">Guest</dt>
-        <dd className="text-lg font-semibold">{guest.guestName}</dd>
+        <dd className="text-lg font-semibold">{fullName(guest)}</dd>
       </div>
+      {guest.govIdLast4 && (
+        <div>
+          <dt className="text-sm text-gray-500">Government ID</dt>
+          <dd>{maskedId(guest.govIdLast4)}</dd>
+        </div>
+      )}
+      {guest.dateOfBirth && (
+        <div>
+          <dt className="text-sm text-gray-500">Date of birth</dt>
+          <dd>{guest.dateOfBirth}</dd>
+        </div>
+      )}
       <div>
         <dt className="text-sm text-gray-500">Phone</dt>
         <dd>{guest.guestPhone}</dd>

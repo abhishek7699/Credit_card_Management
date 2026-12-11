@@ -26,6 +26,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -49,7 +50,10 @@ class BookingControllerTest {
     private static Booking confirmedBooking(UUID roomId) {
         Booking booking = new Booking();
         booking.setRoomId(roomId);
-        booking.setGuestName("Jane Doe");
+        booking.setFirstName("Jane");
+        booking.setLastName("Doe");
+        booking.setGovIdLast4("1234");
+        booking.setDateOfBirth(LocalDate.of(1990, 5, 17));
         booking.setGuestPhone("+1-555-0100");
         booking.setCheckIn(LocalDate.of(2026, 11, 1));
         booking.setCheckOut(LocalDate.of(2026, 11, 3));
@@ -64,7 +68,7 @@ class BookingControllerTest {
                   "roomId": "%s",
                   "checkIn": "2026-11-01",
                   "checkOut": "2026-11-03",
-                  "guestName": "Jane Doe",
+                  "firstName":"Jane","lastName":"Doe","govIdLast4":"1234","dateOfBirth":"1990-05-17",
                   "guestPhone": "+1-555-0100"
                 }
                 """.formatted(roomId);
@@ -161,14 +165,14 @@ class BookingControllerTest {
     }
 
     @Test
-    void missingGuestName_returns400() throws Exception {
+    void missingFirstName_returns400WithFieldError() throws Exception {
         UUID roomId = UUID.randomUUID();
         String json = """
                 {
                   "roomId": "%s",
                   "checkIn": "2026-11-01",
                   "checkOut": "2026-11-03",
-                  "guestName": "",
+                  "firstName":"","lastName":"-","govIdLast4":"1234","dateOfBirth":"1990-05-17",
                   "guestPhone": "+1-555-0100"
                 }
                 """.formatted(roomId);
@@ -179,6 +183,136 @@ class BookingControllerTest {
                 .andExpect(status().isBadRequest());
     }
 
+    private static String requestWith(String firstName, String lastName, String last4, String dob) {
+        return """
+                {"roomId":"%s","checkIn":"2026-11-01","checkOut":"2026-11-03",
+                 "firstName":%s,"lastName":%s,"govIdLast4":%s,"dateOfBirth":%s,"guestPhone":"+1-555-0100"}
+                """.formatted(UUID.randomUUID(), firstName, lastName, last4, dob);
+    }
+
+    private org.springframework.test.web.servlet.ResultActions postJson(String json) throws Exception {
+        return mockMvc.perform(post("/api/v1/bookings").contentType(MediaType.APPLICATION_JSON).content(json));
+    }
+
+    @Test
+    void missingNames_returnsFieldErrorsForBoth() throws Exception {
+        postJson(requestWith("\"\"", "null", "\"1234\"", "\"1990-05-17\""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.firstName").exists())
+                .andExpect(jsonPath("$.lastName").exists());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"123", "12345", "12-4", "12 4", "", "abcé"})
+    void badGovIdLast4_returns400OnThatField(String last4) throws Exception {
+        postJson(requestWith("\"Jane\"", "\"Doe\"", "\"" + last4 + "\"", "\"1990-05-17\""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.govIdLast4").exists());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"1234", "ab12", "ABcd", "A1b2"})
+    void goodGovIdLast4_isAccepted(String last4) throws Exception {
+        when(bookingService.createConfirmedBooking(any(), any())).thenReturn(confirmedBooking(UUID.randomUUID()));
+        postJson(requestWith("\"Jane\"", "\"Doe\"", "\"" + last4 + "\"", "\"1990-05-17\""))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void dateOfBirthMissingOrInTheFuture_returns400OnThatField() throws Exception {
+        postJson(requestWith("\"Jane\"", "\"Doe\"", "\"1234\"", "null"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.dateOfBirth").exists());
+        postJson(requestWith("\"Jane\"", "\"Doe\"", "\"1234\"", "\"" + LocalDate.now().plusDays(1) + "\""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.dateOfBirth").value("Must be a date in the past"));
+    }
+
+    @Test
+    void unparseableDateOfBirth_returns400NamingTheFieldWithoutEchoingTheValue() throws Exception {
+        String response = postJson(requestWith("\"Jane\"", "\"Doe\"", "\"1234\"", "\"not-a-date-9876\""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.dateOfBirth").value("Invalid value"))
+                .andReturn().getResponse().getContentAsString();
+        org.assertj.core.api.Assertions.assertThat(response).doesNotContain("9876");
+    }
+
+    @Test
+    void guestUnderMinimumAge_returns400OnDateOfBirthWithoutEchoingTheDate() throws Exception {
+        when(bookingService.createConfirmedBooking(any(), any()))
+                .thenThrow(new com.creditcard.booking.exception.GuestIdentityException(
+                        "dateOfBirth", "The guest must be at least 18 years old"));
+        String response = postJson(requestWith("\"Jane\"", "\"Doe\"", "\"1234\"", "\"2015-03-04\""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.dateOfBirth").value("The guest must be at least 18 years old"))
+                .andReturn().getResponse().getContentAsString();
+        org.assertj.core.api.Assertions.assertThat(response).doesNotContain("2015");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"FRONT_DESK", "ADMIN"})
+    void getById_frontDeskAndAdmin_seeLast4AndDateOfBirth(String role) throws Exception {
+        UUID bookingId = UUID.randomUUID();
+        when(bookingService.getById(bookingId)).thenReturn(confirmedBooking(UUID.randomUUID()));
+
+        mockMvc.perform(get("/api/v1/bookings/" + bookingId).header("X-User-Role", role))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.govIdLast4").value("1234"))
+                .andExpect(jsonPath("$.dateOfBirth").value("1990-05-17"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"HOUSEKEEPING", "MERCHANT", ""})
+    void getById_housekeepingAndAnyOtherRole_neverSeeLast4OrDateOfBirth(String role) throws Exception {
+        UUID bookingId = UUID.randomUUID();
+        when(bookingService.getById(bookingId)).thenReturn(confirmedBooking(UUID.randomUUID()));
+
+        String body = mockMvc.perform(get("/api/v1/bookings/" + bookingId).header("X-User-Role", role))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.firstName").value("Jane"))
+                .andExpect(jsonPath("$.govIdLast4").value(nullValue()))
+                .andExpect(jsonPath("$.dateOfBirth").value(nullValue()))
+                .andReturn().getResponse().getContentAsString();
+        org.assertj.core.api.Assertions.assertThat(body).doesNotContain("1234").doesNotContain("1990");
+    }
+
+    @Test
+    void getById_withNoRoleHeader_failsClosed() throws Exception {
+        UUID bookingId = UUID.randomUUID();
+        when(bookingService.getById(bookingId)).thenReturn(confirmedBooking(UUID.randomUUID()));
+
+        mockMvc.perform(get("/api/v1/bookings/" + bookingId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.govIdLast4").value(nullValue()))
+                .andExpect(jsonPath("$.dateOfBirth").value(nullValue()));
+    }
+
+    @Test
+    void create_asFrontDesk_returnsIdentityInTheResponse() throws Exception {
+        when(bookingService.createConfirmedBooking(any(), any())).thenReturn(confirmedBooking(UUID.randomUUID()));
+
+        mockMvc.perform(post("/api/v1/bookings").header("X-User-Role", "FRONT_DESK")
+                        .contentType(MediaType.APPLICATION_JSON).content(bookingRequestJson(UUID.randomUUID())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.govIdLast4").value("1234"));
+    }
+
+    @Test
+    void sensitiveFields_areMaskedInToString() {
+        var request = new com.creditcard.booking.controller.dto.BookingRequest(UUID.randomUUID(),
+                LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 3), "Jane", "Doe", "9876",
+                LocalDate.of(1990, 5, 17), "+1-555-0100", null, null, null, null, null, null, null);
+        Booking booking = confirmedBooking(UUID.randomUUID());
+        booking.setGovIdLast4("9876");
+        var detail = new com.creditcard.booking.controller.dto.BookingDetailResponse(UUID.randomUUID(), UUID.randomUUID(),
+                BookingStatus.CONFIRMED, null, "Jane", "Doe", "9876", LocalDate.of(1990, 5, 17), "p", null, null,
+                1, 0, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 3), null, null, null, List.of(), BigDecimal.ZERO);
+
+        for (String text : List.of(request.toString(), booking.toString(), detail.toString())) {
+            org.assertj.core.api.Assertions.assertThat(text).doesNotContain("9876").doesNotContain("1990");
+        }
+    }
+
     @Test
     void missingGuestPhone_returns400() throws Exception {
         UUID roomId = UUID.randomUUID();
@@ -187,7 +321,7 @@ class BookingControllerTest {
                   "roomId": "%s",
                   "checkIn": "2026-11-01",
                   "checkOut": "2026-11-03",
-                  "guestName": "Jane Doe",
+                  "firstName":"Jane","lastName":"Doe","govIdLast4":"1234","dateOfBirth":"1990-05-17",
                   "guestPhone": ""
                 }
                 """.formatted(roomId);
@@ -206,7 +340,8 @@ class BookingControllerTest {
 
         mockMvc.perform(get("/api/v1/bookings/" + bookingId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.guestName").value("Jane Doe"))
+                .andExpect(jsonPath("$.firstName").value("Jane"))
+                .andExpect(jsonPath("$.lastName").value("Doe"))
                 .andExpect(jsonPath("$.status").value("CONFIRMED"));
     }
 

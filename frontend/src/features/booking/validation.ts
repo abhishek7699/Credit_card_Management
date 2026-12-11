@@ -39,13 +39,16 @@ export function validateCardFields(values: CardFormState): CardFormErrors {
 }
 
 /** No card, of any kind (FR-017) -- booking creation no longer extends
- *  CardFormState. guestName/guestPhone/checkIn/checkOut are required (FR-019);
+ *  CardFormState. guestPhone/checkIn/checkOut are checked here (FR-019); the guest identity fields are checked only by the server;
  *  every other field is optional (FR-018). adults/children are kept as plain
  *  strings here, like every other input value, and parsed/defaulted only at
  *  submit time (BookingForm.tsx) -- not here, since "blank" and "0" must be
  *  told apart for adults/children's own defaulting rule. */
 export interface BookingFormState {
-  guestName: string;
+  firstName: string;
+  lastName: string;
+  govIdLast4: string;
+  dateOfBirth: string;
   guestPhone: string;
   checkIn: string;
   checkOut: string;
@@ -62,10 +65,6 @@ export type BookingFormErrors = Partial<Record<keyof BookingFormState, string>>;
 
 export function validateBookingForm(values: BookingFormState): BookingFormErrors {
   const errors: BookingFormErrors = {};
-
-  if (!values.guestName.trim()) {
-    errors.guestName = 'Guest name is required';
-  }
 
   if (!values.guestPhone.trim()) {
     errors.guestPhone = 'Phone number is required';

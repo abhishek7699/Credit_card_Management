@@ -84,7 +84,8 @@ class ChargeFlowIT {
     private Booking seedCheckedInBooking(UUID roomId) {
         Booking booking = new Booking();
         booking.setRoomId(roomId);
-        booking.setGuestName("Jane Doe");
+        booking.setFirstName("Jane");
+        booking.setLastName("Doe");
         booking.setGuestPhone("+1-555-0100");
         booking.setCheckIn(LocalDate.of(2026, 12, 1));
         booking.setCheckOut(LocalDate.of(2026, 12, 3));
@@ -119,7 +120,8 @@ class ChargeFlowIT {
         Room room = seedRoom();
         Booking booking = new Booking();
         booking.setRoomId(room.getId());
-        booking.setGuestName("Jane Doe");
+        booking.setFirstName("Jane");
+        booking.setLastName("Doe");
         booking.setGuestPhone("+1-555-0100");
         booking.setCheckIn(LocalDate.of(2026, 12, 5));
         booking.setCheckOut(LocalDate.of(2026, 12, 6));

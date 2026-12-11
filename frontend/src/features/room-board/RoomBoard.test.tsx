@@ -142,7 +142,7 @@ test('clicking a VACANT_CLEAN room opens the booking form for a FRONT_DESK sessi
   await userEvent.click(screen.getByTestId('room-102'));
 
   expect(screen.getByRole('dialog', { name: /room 102 actions/i })).toBeInTheDocument();
-  expect(screen.getByLabelText(/guest name/i)).toBeInTheDocument();
+  expect(screen.getByLabelText(/first name/i)).toBeInTheDocument();
 });
 
 test('clicking a VACANT_CLEAN room offers status changes but no booking for a HOUSEKEEPING session', async () => {
@@ -155,7 +155,7 @@ test('clicking a VACANT_CLEAN room offers status changes but no booking for a HO
   await userEvent.click(screen.getByTestId('room-102'));
 
   expect(screen.getByRole('dialog', { name: /room 102 actions/i })).toBeInTheDocument();
-  expect(screen.queryByLabelText(/guest name/i)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/first name/i)).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: /mark dirty/i })).toBeInTheDocument();
 });
 

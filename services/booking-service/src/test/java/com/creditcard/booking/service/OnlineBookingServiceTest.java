@@ -55,7 +55,7 @@ class OnlineBookingServiceTest {
     @BeforeEach
     void setUp() {
         service = new OnlineBookingService(roomAvailabilityService, bookingService, roomRepository,
-                new OnlineBookingPolicy(14, 365), cardValidationService);
+                new OnlineBookingPolicy(14, 365), new GuestIdentityPolicy(18), cardValidationService);
         // Any room the tests do not stub sleeps 2, which is what request() asks for.
         lenient().when(roomRepository.findById(any()))
                 .thenReturn(Optional.of(room(UUID.randomUUID(), "199", "STANDARD", "100.00", List.of())));
@@ -145,7 +145,7 @@ class OnlineBookingServiceTest {
         Room small = room(roomId, "101", "STANDARD", "119.00", List.of());
         small.setMaxGuests(2);
         when(roomRepository.findById(roomId)).thenReturn(Optional.of(small));
-        PublicBookingRequest three = new PublicBookingRequest(roomId, TODAY.plusDays(1), TODAY.plusDays(2), "Jane Doe",
+        PublicBookingRequest three = new PublicBookingRequest(roomId, TODAY.plusDays(1), TODAY.plusDays(2), "Jane", "Doe", "1234", java.time.LocalDate.of(1990, 5, 17), 
                 "+1-555-0100", null, null, 2, 1, null, null, null, CARD);
 
         assertThatThrownBy(() -> service.book(three, TODAY)).isInstanceOf(BookingWindowException.class)
@@ -169,7 +169,7 @@ class OnlineBookingServiceTest {
     private static final CardValidationResult MATCHED = new CardValidationResult("MATCHED", "AVM_abc", "9913");
 
     private static PublicBookingRequest request(UUID roomId, LocalDate checkIn, LocalDate checkOut) {
-        return new PublicBookingRequest(roomId, checkIn, checkOut, "Jane Doe", "+1-555-0100",
+        return new PublicBookingRequest(roomId, checkIn, checkOut, "Jane", "Doe", "1234", java.time.LocalDate.of(1990, 5, 17), "+1-555-0100",
                 "jane@example.com", null, 2, 0, null, null, null, CARD);
     }
 
@@ -232,6 +232,19 @@ class OnlineBookingServiceTest {
         assertThat(response.nights()).isEqualTo(2);
         assertThat(response.total()).isEqualByComparingTo("258.00");
         assertThat(response.payAtCheckout()).isTrue();
+    }
+
+    @Test
+    void book_guestUnder18_rejectedBeforeTheCardIsCheckedOrAnyBookingMade() {
+        UUID roomId = UUID.randomUUID();
+        PublicBookingRequest underage = new PublicBookingRequest(roomId, TODAY.plusDays(1), TODAY.plusDays(2),
+                "Jane", "Doe", "1234", TODAY.minusYears(17), "+1-555-0100", null, null, 2, 0, null, null, null, CARD);
+
+        assertThatThrownBy(() -> service.book(underage, TODAY))
+                .isInstanceOf(com.creditcard.booking.exception.GuestIdentityException.class);
+
+        verify(cardValidationService, never()).validate(any());
+        verify(bookingService, never()).createConfirmedBookingWithSource(any(), any(), any());
     }
 
     @Test

@@ -34,7 +34,10 @@ function availabilityWith(rooms: unknown[]) {
 }
 
 async function fillGuestAndCard() {
-  await userEvent.type(screen.getByLabelText('Full name'), 'Jane Doe');
+  await userEvent.type(screen.getByLabelText('First name'), 'Jane');
+  await userEvent.type(screen.getByLabelText('Last name'), 'Doe');
+  await userEvent.type(screen.getByLabelText('Government ID (last 4 digits)'), '1234');
+  fireEvent.change(screen.getByLabelText('Date of birth'), { target: { value: '1990-05-17' } });
   await userEvent.type(screen.getByLabelText('Phone'), '+1 555 0100');
   await userEvent.type(screen.getByLabelText('Card number'), '5102589999999913');
   await userEvent.type(screen.getByLabelText('Expiry (MM/YY)'), '10/50');
@@ -164,7 +167,10 @@ test('a guest can book a room and lands on the confirmation with the reference',
     roomId: 'room-101',
     checkIn: '2030-01-10',
     checkOut: '2030-01-12',
-    guestName: 'Jane Doe',
+    firstName: 'Jane',
+    lastName: 'Doe',
+    govIdLast4: '1234',
+    dateOfBirth: '1990-05-17',
     guestPhone: '+1 555 0100',
     guestEmail: null,
     adults: 1,
@@ -190,6 +196,30 @@ test('a room taken in the meantime shows a clear message and the guest stays on 
   await waitFor(() =>
     expect(screen.getByRole('alert')).toHaveTextContent('That room was just booked for those dates'));
   expect(screen.getByRole('button', { name: 'Confirm booking' })).toBeInTheDocument();
+});
+
+test('the server\'s field errors for the identity fields show next to each field', async () => {
+  server.use(
+    availabilityWith([ROOM_101]),
+    http.post('*/api/v1/public/bookings', () =>
+      HttpResponse.json(
+        { govIdLast4: 'Must be exactly 4 letters or digits', dateOfBirth: 'The guest must be at least 18 years old' },
+        { status: 400 },
+      ),
+    ),
+  );
+  renderFrontOffice();
+  setDates('2030-01-10', '2030-01-12');
+  await userEvent.click(screen.getByRole('button', { name: 'Search rooms' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Book room 101' }));
+  await fillGuestAndCard();
+  await userEvent.click(screen.getByRole('button', { name: 'Confirm booking' }));
+
+  expect(await screen.findByText('Must be exactly 4 letters or digits')).toBeInTheDocument();
+  expect(screen.getByText('The guest must be at least 18 years old')).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('Please check the highlighted details.');
+  // The typed details are still there to correct.
+  expect(screen.getByLabelText('First name')).toHaveValue('Jane');
 });
 
 test('a card that cannot be verified is rejected with a clear message, and the card is not kept', async () => {
