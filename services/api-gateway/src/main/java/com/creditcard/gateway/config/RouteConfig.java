@@ -68,6 +68,21 @@ public class RouteConfig {
                                 .filter(grpcFilter.apply(config -> config.setOperation("GET"))))
                         .uri("http://localhost"))
 
+                // ── Admin dashboard (GET) ─────────────────────────────────────────────
+                // ADMIN only: SecurityConfig's dedicated matcher. /api/v1/reports/x -> /internal/reporting/x.
+                .route("reporting-dashboard", r -> r
+                        .path("/api/v1/reports/dashboard")
+                        .and().method(HttpMethod.GET)
+                        .filters(f -> f
+                                .rewritePath("/api/v1/reports/(?<segment>.*)", "/internal/reporting/${segment}")
+                                .requestRateLimiter(c -> c
+                                        .setRateLimiter(rateLimiter)
+                                        .setKeyResolver(keyResolver))
+                                .circuitBreaker(c -> c
+                                        .setName("reporting-service-cb")
+                                        .setFallbackUri("forward:/fallback/reporting")))
+                        .uri(reportingServiceUrl))
+
                 // ── Reporting: transaction history ────────────────────────────────────
                 .route("reporting-transactions", r -> r
                         .path("/api/v1/reporting/transactions")

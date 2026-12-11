@@ -1468,6 +1468,40 @@ sys.exit(0 if e.get('status') == 'DIRTY' else 1)
   else
     fail "Step 15 — Room ${room_id} was not DIRTY after the full-stay checkout: ${entry}"
   fi
+
+  # Admin dashboard: ADMIN only, built from the stored bill through reporting-service's read-only booking connection.
+  resp=$(curl -s -w '\n%{http_code}' \
+    "http://localhost:${GW_PORT}/api/v1/reports/dashboard?from=${check_in}&to=${check_out}" \
+    -H "Authorization: Bearer ${FRONT_DESK_JWT}" 2>/dev/null)
+  http_code=$(echo "$resp" | tail -1)
+  if [[ "$http_code" != "403" ]]; then
+    fail "Step 15 — Dashboard as FRONT_DESK: expected 403, got ${http_code}"
+    return 1
+  fi
+  resp=$(curl -s -w '\n%{http_code}' \
+    "http://localhost:${GW_PORT}/api/v1/reports/dashboard?from=${check_in}&to=${check_out}" \
+    -H "Authorization: Bearer ${ADMIN_JWT}" 2>/dev/null)
+  http_code=$(echo "$resp" | tail -1)
+  body=$(echo "$resp" | sed '$d')
+  if [[ "$http_code" != "200" ]]; then
+    fail "Step 15 — Dashboard as ADMIN: expected 200, got ${http_code}. Body: ${body}"
+    return 1
+  fi
+  if echo "$body" | python3 -c "
+import sys, json
+from decimal import Decimal
+d = json.load(sys.stdin, parse_float=Decimal)
+ok = d['salesCount'] >= 1 and d['guestCount'] >= 1
+ok = ok and d['revenueInclTax'] >= Decimal('${actual_balance}')           # this stay's bill is in there
+ok = ok and d['revenueInclTax'] == d['revenueExclTax'] + d['taxCollected']
+ok = ok and d['netSales'] == d['revenueExclTax'] - d['expenditure']
+ok = ok and d['taxCollected'] > 0 and len(d['daily']) == 3
+sys.exit(0 if ok else 1)
+" 2>/dev/null; then
+    pass "Step 15 — Dashboard: ADMIN 200 with this stay's bill in the totals; FRONT_DESK 403"
+  else
+    fail "Step 15 — Dashboard figures are wrong: ${body}"
+  fi
 }
 
 # ── Cleanup ───────────────────────────────────────────────────────────────────

@@ -31,6 +31,18 @@ test('renders the app name, the Room Board link, Sign out, and the children', ()
   expect(screen.getByText('Page content')).toBeInTheDocument();
 });
 
+test('ADMIN sees a Dashboard link', () => {
+  store.dispatch(login({ role: 'ADMIN', token: 'tok-shell-admin' }));
+  renderShell();
+  expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('href', '/staff/dashboard');
+});
+
+test.each(['FRONT_DESK', 'HOUSEKEEPING'] as const)('%s does not see a Dashboard link', (role) => {
+  store.dispatch(login({ role, token: 'tok-shell-other' }));
+  renderShell();
+  expect(screen.queryByRole('link', { name: 'Dashboard' })).not.toBeInTheDocument();
+});
+
 test('the Room Board link points at /staff and is marked active there', () => {
   renderShell('/staff');
   const link = screen.getByRole('link', { name: 'Room Board' });

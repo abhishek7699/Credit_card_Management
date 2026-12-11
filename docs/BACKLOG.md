@@ -170,3 +170,12 @@ These were named up front as out of scope for every layer until explicitly start
 - **The room board's "balance due" flag still uses room + extras, without tax**: it only decides whether the flag is on, and the tax can only make a real balance larger. The checkout screen and the charge use the full bill.
 - **Pre-rework "legacy" bookings (room paid at booking) now owe the service fee and taxes on that room at checkout**, since those were never charged.
 - **Bill lines are read by reporting later** (`checkout_bills`, `checkout_bill_lines`, `is_tax`); nothing reads them yet.
+
+## Admin dashboard
+
+- **A sale is dated by the stay's planned check-out date**, not the minute the card was charged, so an early or late departure lands on its booked day. Using the payment time would need a stored "checked out at" time and a hotel time zone.
+- **Guests are told apart by name, ID last 4 and date of birth together**, because there is no guest table. Two guests with the same details count once; older bookings without ID or date of birth are told apart by name only.
+- **Processing fees are the settlement fees on settled transactions**, dated by settlement day (UTC), for all merchants. Fees only exist after settlement runs, so recent days can show none. The label is a placeholder ("Processing fees") until the real expenditure categories are defined.
+- **Only stays checked out after the bill was stored (V16) have revenue**: earlier checkouts have no bill lines.
+- **Kubernetes is not wired for this**: booking-service has no k8s manifests yet, so there the dashboard answers 503 ("Booking data is not configured"). Compose sets `REPORTING_BOOKING_DB_URL` and the `reporting_ro` database user comes from booking-service's V17 migration.
+- **`reporting_ro` has no password** because the cluster runs `--insecure`; a secured cluster needs one (`REPORTING_BOOKING_DB_PASSWORD`).
