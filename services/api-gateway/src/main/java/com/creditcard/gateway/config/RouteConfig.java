@@ -219,6 +219,10 @@ public class RouteConfig {
                 // ── Booking: check-out (POST) — layer 2b ──────────────────────────────
                 // Falls through to the existing broad FRONT_DESK/ADMIN rule, same as
                 // check-in — no new matcher needed.
+                // Its own breaker id, "booking-checkout-cb", so only this route gets the longer
+                // time limit (gateway.circuit-breaker.checkout-timeout, 15 s): the charge can take
+                // up to three 5 s tries inside booking-service, and at the old 5 s the gateway gave
+                // up with a generic 503 while the checkout was still going to succeed.
                 .route("booking-check-out", r -> r
                         .path("/api/v1/bookings/{id}/check-out")
                         .and().method(HttpMethod.POST)
@@ -227,7 +231,7 @@ public class RouteConfig {
                                         .setRateLimiter(rateLimiter)
                                         .setKeyResolver(keyResolver))
                                 .circuitBreaker(c -> c
-                                        .setName("booking-service-cb")
+                                        .setName("booking-checkout-cb")
                                         .setFallbackUri("forward:/fallback/booking")))
                         .uri(bookingServiceUrl))
 

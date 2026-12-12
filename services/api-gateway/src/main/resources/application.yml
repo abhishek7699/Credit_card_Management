@@ -66,6 +66,11 @@ gateway:
     public:
       replenish-rate: ${GATEWAY_PUBLIC_RATE_LIMIT_REPLENISH:5}
       burst-capacity: ${GATEWAY_PUBLIC_RATE_LIMIT_BURST:10}
+  circuit-breaker:
+    # How long the gateway waits for POST /api/v1/bookings/{id}/check-out (its own breaker, booking-checkout-cb).
+    # booking-service tries the charge up to 3 times with a 5 s deadline each, so keep this above one try. Every
+    # other route keeps the 5 s default (booking-submit 10 s).
+    checkout-timeout: ${GATEWAY_CHECKOUT_TIMEOUT:15s}
 
 resilience4j:
   circuitbreaker:
@@ -91,6 +96,13 @@ resilience4j:
         automaticTransitionFromOpenToHalfOpenEnabled: true
         registerHealthIndicator: true
       booking-submit-cb:
+        slidingWindowSize: 10
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        permittedNumberOfCallsInHalfOpenState: 3
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+        registerHealthIndicator: true
+      booking-checkout-cb:
         slidingWindowSize: 10
         failureRateThreshold: 50
         waitDurationInOpenState: 10s

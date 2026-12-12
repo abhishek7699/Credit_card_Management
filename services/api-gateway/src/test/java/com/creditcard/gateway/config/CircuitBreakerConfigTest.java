@@ -62,6 +62,27 @@ class CircuitBreakerConfigTest {
     }
 
     @Test
+    void checkoutCbCanBeCreated() {
+        assertThat(factory.create("booking-checkout-cb")).isNotNull();
+    }
+
+    @Test
+    void timeoutFor_bookingCheckoutCb_isFifteenSeconds_longerThanOneOfBookingsThreeFiveSecondTries() {
+        assertThat(new CircuitBreakerConfig().timeoutFor("booking-checkout-cb")).isEqualTo(Duration.ofSeconds(15));
+    }
+
+    @Test
+    void timeoutFor_bookingCheckoutCb_comesFromConfiguration() {
+        CircuitBreakerConfig config = new CircuitBreakerConfig();
+        org.springframework.test.util.ReflectionTestUtils.setField(config, "checkoutTimeout", Duration.ofSeconds(20));
+
+        assertThat(config.timeoutFor("booking-checkout-cb")).isEqualTo(Duration.ofSeconds(20));
+        // The setting moves only the check-out route.
+        assertThat(config.timeoutFor("booking-service-cb")).isEqualTo(Duration.ofSeconds(5));
+        assertThat(config.timeoutFor("booking-submit-cb")).isEqualTo(Duration.ofSeconds(10));
+    }
+
+    @Test
     void timeoutFor_otherRoutes_isTheDefaultFiveSeconds() {
         CircuitBreakerConfig config = new CircuitBreakerConfig();
         assertThat(config.timeoutFor("booking-service-cb")).isEqualTo(Duration.ofSeconds(5));
