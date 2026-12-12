@@ -9,7 +9,7 @@ import { NO_FILTERS, hasFilters } from './filters';
 import { GuestBookingForm, type GuestDetails } from './GuestBookingForm';
 import { RoomDetailDialog } from './RoomDetailDialog';
 import { SearchHero, type Dates } from './SearchHero';
-import { errorMessage } from './apiError';
+import { errorMessage } from '../../components/apiError';
 import { fieldErrors } from '../../components/fieldErrors';
 import { greetingFor } from './greeting';
 import { localIsoDate } from './format';

@@ -121,12 +121,17 @@ class PaymentCardValidationTest {
         logger.detachAppender(logs);
     }
 
-    /** The handler wired to the real validation service, with the switch ON and a client timing out after one second. */
+    /** The handler wired to the real validation service, with the switch ON. The client's timeout is generous: the
+     *  first signed call in a fresh JVM can be slow, and these tests are about what Mastercard says, not how fast. */
     private TransactionGrpcService handlerWithValidationOn() {
+        return handlerWithValidationOn(Duration.ofSeconds(5));
+    }
+
+    private TransactionGrpcService handlerWithValidationOn(Duration clientTimeout) {
         MastercardDevelopersConfig config = new MastercardDevelopersConfig(
                 "http://localhost:" + wireMock.port() + "/common/", "test-consumer-key!test-id", signingKey,
                 MastercardDevelopersConfig.DEFAULT_PARTNER_ID);
-        AccountValidationClient client = new AccountValidationClient(config, Duration.ofSeconds(1));
+        AccountValidationClient client = new AccountValidationClient(config, clientTimeout);
         return handler(client);
     }
 
@@ -215,7 +220,8 @@ class PaymentCardValidationTest {
     void aTimeoutIsRejectedAsUnavailableAndNeverApproved() {
         wireMock.stubFor(post(urlEqualTo(VALIDATIONS)).willReturn(okJson("{\"networkResponseCode\":\"00\"}").withFixedDelay(3000)));
 
-        handlerWithValidationOn().initiateTransaction(payment(MASTERCARD), observer);
+        // A one-second client timeout against an answer that takes three seconds.
+        handlerWithValidationOn(Duration.ofSeconds(1)).initiateTransaction(payment(MASTERCARD), observer);
 
         StatusRuntimeException thrown = rejection();
         assertThat(thrown.getStatus().getCode()).isEqualTo(Status.Code.UNAVAILABLE);
@@ -258,5 +264,46 @@ class PaymentCardValidationTest {
         assertThat(wireMock.getAllServeEvents()).isEmpty();
         verify(observer).onNext(any());
         verify(transactionService).initiateTransaction(any(), eq(MASTERCARD), any(), any(), any(), any(), isNull());
+    }
+
+    // ---- a retry with the same Idempotency-Key ----
+
+    /** Runs the call with the gRPC idempotency-key value set, the way the interceptor sets it for a real call. */
+    private void initiateWithKey(String key, InitiateTransactionRequest request) {
+        io.grpc.Context withKey = io.grpc.Context.current().withValue(IdempotencyKeyInterceptor.CONTEXT_KEY, key);
+        io.grpc.Context previous = withKey.attach();
+        try {
+            handlerWithValidationOn().initiateTransaction(request, observer);
+        } finally {
+            withKey.detach(previous);
+        }
+    }
+
+    @Test
+    void aReplayOfARequestThatAlreadyCreatedItsTransactionIsNotCheckedAgain() {
+        // Mastercard would now fail, but the card was cleared the first time and the transaction exists: the retry
+        // must get the stored result back, not a 503 for a payment that is already there.
+        wireMock.stubFor(post(urlEqualTo(VALIDATIONS)).willReturn(aResponse().withStatus(500).withBody("{}")));
+        when(transactionService.findByIdempotencyKey("attempt-1"))
+                .thenReturn(java.util.Optional.of(new com.creditcard.transaction.domain.Transaction()));
+
+        initiateWithKey("attempt-1", payment(MASTERCARD));
+
+        assertThat(wireMock.getAllServeEvents()).isEmpty();
+        verify(observer).onNext(any());
+        verify(observer, never()).onError(any());
+        verify(transactionService).initiateTransaction(eq("attempt-1"), eq(MASTERCARD), any(), any(), any(), any(), isNull());
+    }
+
+    @Test
+    void aKeyThatHasNotCreatedAnythingYetIsStillChecked() {
+        sandboxSays("00", "MATCHED", "MATCHED");
+        // transactionService.findByIdempotencyKey is unstubbed: it answers "nothing under this key"
+
+        initiateWithKey("attempt-2", payment(MASTERCARD));
+
+        wireMock.verify(1, postRequestedFor(urlEqualTo(VALIDATIONS)));
+        verify(transactionService).initiateTransaction(eq("attempt-2"), eq(MASTERCARD), any(), any(), any(), any(),
+                org.mockito.ArgumentMatchers.startsWith("AVM_"));
     }
 }

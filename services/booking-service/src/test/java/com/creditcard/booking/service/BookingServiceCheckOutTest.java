@@ -6,6 +6,7 @@ import com.creditcard.booking.domain.BookingStatus;
 import com.creditcard.booking.domain.Charge;
 import com.creditcard.booking.domain.CheckoutAttemptStatus;
 import com.creditcard.booking.domain.CheckoutPaymentAttempt;
+import com.creditcard.booking.exception.CheckoutRejectedException;
 import com.creditcard.booking.grpc.IdempotencyKeyClientInterceptor;
 import com.creditcard.booking.repository.BookingRepository;
 import com.creditcard.booking.repository.BookingRoomNightRepository;
@@ -26,6 +27,7 @@ import io.grpc.ServerCallHandler;
 import io.grpc.ServerInterceptor;
 import io.grpc.ServerInterceptors;
 import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import io.grpc.inprocess.InProcessChannelBuilder;
 import io.grpc.inprocess.InProcessServerBuilder;
 import io.grpc.stub.StreamObserver;
@@ -47,6 +49,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
@@ -295,6 +298,233 @@ class BookingServiceCheckOutTest {
         assertThat(calls.get()).isEqualTo(3);
         assertThat(keysSeen).allMatch(attemptId.toString()::equals);
         verify(checkoutPaymentAttemptRepository, never()).linkTransactionIfAbsent(any(), any());
+    }
+
+    // ---- rejections by transaction-service: the attempt is failed right away and the reason is returned ----
+
+    private BookingService serviceThatIsRejectedWith(StatusRuntimeException rejection, AtomicInteger calls) throws Exception {
+        return serviceWith(startFakeTransactionService(new TransactionServiceGrpc.TransactionServiceImplBase() {
+            @Override
+            public void initiateTransaction(InitiateTransactionRequest request,
+                                            StreamObserver<InitiateTransactionResponse> responseObserver) {
+                calls.incrementAndGet();
+                responseObserver.onError(rejection);
+            }
+        }));
+    }
+
+    /** What marking the attempt FAILED does: the attempt goes PENDING -> FAILED, the booking CHECKOUT_PENDING -> CHECKED_IN. */
+    private void expectAttemptFailedAndBookingReleased(UUID attemptId, UUID bookingId) {
+        when(checkoutPaymentAttemptRepository.updateStatusIfCurrent(
+                attemptId, CheckoutAttemptStatus.FAILED, CheckoutAttemptStatus.PENDING)).thenReturn(1);
+        when(bookingRepository.updateStatusIfCurrent(bookingId, BookingStatus.CHECKED_IN, BookingStatus.CHECKOUT_PENDING))
+                .thenReturn(1);
+    }
+
+    private void assertRejectedAndFailedRightAway(StatusRuntimeException rejection, CheckoutRejectedException.Kind kind,
+                                                  String message) throws Exception {
+        UUID bookingId = UUID.randomUUID();
+        UUID attemptId = UUID.randomUUID();
+        AtomicInteger calls = new AtomicInteger();
+        BookingService service = serviceThatIsRejectedWith(rejection, calls);
+        stubCheckedInBooking(bookingId);
+        assignAttemptId(attemptId);
+        expectAttemptFailedAndBookingReleased(attemptId, bookingId);
+
+        assertThatThrownBy(() -> service.checkOut(bookingId, CARD))
+                .isInstanceOfSatisfying(CheckoutRejectedException.class, e -> {
+                    assertThat(e.getKind()).isEqualTo(kind);
+                    assertThat(e.getMessage()).isEqualTo(message);
+                });
+
+        assertThat(calls.get()).as("a rejection is never retried").isEqualTo(1);
+        verify(checkoutPaymentAttemptRepository).updateStatusIfCurrent(
+                attemptId, CheckoutAttemptStatus.FAILED, CheckoutAttemptStatus.PENDING);
+        verify(bookingRepository).updateStatusIfCurrent(bookingId, BookingStatus.CHECKED_IN, BookingStatus.CHECKOUT_PENDING);
+        verify(checkoutPaymentAttemptRepository, never()).linkTransactionIfAbsent(any(), any());
+    }
+
+    @Test
+    void badCardDetails_failTheAttemptAtOnce_andTheMessageIsReturned() throws Exception {
+        assertRejectedAndFailedRightAway(
+                Status.INVALID_ARGUMENT.withDescription("card_number is not a valid card number").asRuntimeException(),
+                CheckoutRejectedException.Kind.CARD_INVALID, "Card number is not a valid card number");
+    }
+
+    @Test
+    void theCardCheckWording_isMadeReadableForStaff() {
+        assertThat(BookingService.readable("card_number must be 13-19 digits")).isEqualTo("Card number must be 13-19 digits");
+        assertThat(BookingService.readable("card_number is not a valid card number")).isEqualTo("Card number is not a valid card number");
+        assertThat(BookingService.readable("card_expiry must be in MM/YY format")).isEqualTo("Card expiry must be in MM/YY format");
+        assertThat(BookingService.readable("card_expiry is in the past")).isEqualTo("Card expiry is in the past");
+        assertThat(BookingService.readable("cvv must be 3 or 4 digits")).isEqualTo("CVV must be 3 or 4 digits");
+        assertThat(BookingService.readable("cardholder_name is required")).isEqualTo("Cardholder name is required");
+        assertThat(BookingService.readable("amount must be a valid decimal number")).isEqualTo("Amount must be a valid decimal number");
+    }
+
+    @Test
+    void aCardMastercardDidNotMatch_failsTheAttemptAtOnce_andTheMessageIsReturned() throws Exception {
+        assertRejectedAndFailedRightAway(
+                Status.FAILED_PRECONDITION.withDescription("Card could not be verified with Mastercard.").asRuntimeException(),
+                CheckoutRejectedException.Kind.CARD_NOT_VERIFIED, "Card could not be verified with Mastercard.");
+    }
+
+    @Test
+    void mastercardUnavailable_failsTheAttemptAtOnce_isNotRetried_andTheMessageIsReturned() throws Exception {
+        Metadata trailers = new Metadata();
+        trailers.put(BookingService.REJECT_REASON, BookingService.CARD_VALIDATION_UNAVAILABLE);
+        assertRejectedAndFailedRightAway(
+                Status.UNAVAILABLE.withDescription("Card validation is temporarily unavailable. Please retry shortly.")
+                        .asRuntimeException(trailers),
+                CheckoutRejectedException.Kind.CARD_CHECK_UNAVAILABLE,
+                "Card validation is temporarily unavailable. Please retry shortly.");
+    }
+
+    @Test
+    void aRejectionWithoutADescription_stillReturnsAClearMessage() throws Exception {
+        assertRejectedAndFailedRightAway(Status.INVALID_ARGUMENT.asRuntimeException(),
+                CheckoutRejectedException.Kind.CARD_INVALID, "The card details are not valid.");
+    }
+
+    @Test
+    void aNotMatchedRejectionWithoutADescription_hasADefaultMessage() throws Exception {
+        assertRejectedAndFailedRightAway(Status.FAILED_PRECONDITION.asRuntimeException(),
+                CheckoutRejectedException.Kind.CARD_NOT_VERIFIED,
+                "The card could not be verified. Check the card details or use another card.");
+    }
+
+    @Test
+    void anUnavailableRejectionWithoutADescription_hasADefaultMessage() throws Exception {
+        Metadata trailers = new Metadata();
+        trailers.put(BookingService.REJECT_REASON, BookingService.CARD_VALIDATION_UNAVAILABLE);
+        assertRejectedAndFailedRightAway(Status.UNAVAILABLE.asRuntimeException(trailers),
+                CheckoutRejectedException.Kind.CARD_CHECK_UNAVAILABLE,
+                "The card could not be checked right now. Please try again in a moment.");
+    }
+
+    @Test
+    void anUnavailableWithADifferentReason_isStillRetriedAsBefore() throws Exception {
+        UUID bookingId = UUID.randomUUID();
+        UUID attemptId = UUID.randomUUID();
+        AtomicInteger calls = new AtomicInteger();
+        Metadata trailers = new Metadata();
+        trailers.put(BookingService.REJECT_REASON, "SOMETHING_ELSE");
+        BookingService service = serviceThatIsRejectedWith(Status.UNAVAILABLE.asRuntimeException(trailers), calls);
+        stubCheckedInBooking(bookingId);
+        assignAttemptId(attemptId);
+
+        service.checkOut(bookingId, CARD);
+
+        assertThat(calls.get()).isEqualTo(3);
+        verify(checkoutPaymentAttemptRepository, never()).updateStatusIfCurrent(any(), any(), any());
+    }
+
+    /** After an earlier call got no reply, a rejection is not proof that nothing was created: the earlier call may
+     *  still be finishing. The attempt stays PENDING for the sweep; staff still get the reason. */
+    @Test
+    void aRejectionAfterAnEarlierCallGotNoReply_leavesTheAttemptPending_butReturnsTheMessage() throws Exception {
+        UUID bookingId = UUID.randomUUID();
+        UUID attemptId = UUID.randomUUID();
+        AtomicInteger calls = new AtomicInteger();
+        BookingService service = serviceWith(startFakeTransactionService(new TransactionServiceGrpc.TransactionServiceImplBase() {
+            @Override
+            public void initiateTransaction(InitiateTransactionRequest request,
+                                            StreamObserver<InitiateTransactionResponse> responseObserver) {
+                if (calls.incrementAndGet() == 1) {
+                    responseObserver.onError(Status.UNAVAILABLE.withDescription("no reply").asRuntimeException());
+                } else {
+                    responseObserver.onError(Status.FAILED_PRECONDITION
+                            .withDescription("Card could not be verified with Mastercard.").asRuntimeException());
+                }
+            }
+        }));
+        stubCheckedInBooking(bookingId);
+        assignAttemptId(attemptId);
+
+        assertThatThrownBy(() -> service.checkOut(bookingId, CARD))
+                .isInstanceOfSatisfying(CheckoutRejectedException.class,
+                        e -> assertThat(e.getMessage()).isEqualTo("Card could not be verified with Mastercard."));
+
+        assertThat(calls.get()).isEqualTo(2);
+        assertThat(keysSeen).containsExactly(attemptId.toString(), attemptId.toString());
+        verify(checkoutPaymentAttemptRepository, never()).updateStatusIfCurrent(any(), any(), any());
+        verify(bookingRepository, never()).updateStatusIfCurrent(bookingId, BookingStatus.CHECKED_IN, BookingStatus.CHECKOUT_PENDING);
+    }
+
+    // ---- timeouts: a retry after a SLOW first call reuses the key and ends with exactly one transaction ----
+
+    /** The fake transaction-service on its own threads, so a slow handler does not block the caller's own deadline. */
+    private TransactionServiceGrpc.TransactionServiceBlockingStub startSlowCapableFakeTransactionService(
+            TransactionServiceGrpc.TransactionServiceImplBase impl) throws Exception {
+        String name = "booking-checkout-slow-test-" + UUID.randomUUID();
+        ServerInterceptor recordKey = new ServerInterceptor() {
+            @Override
+            public <Req, Resp> ServerCall.Listener<Req> interceptCall(ServerCall<Req, Resp> call, Metadata headers,
+                                                                      ServerCallHandler<Req, Resp> next) {
+                keysSeen.add(String.valueOf(headers.get(KEY_HEADER)));
+                return next.startCall(call, headers);
+            }
+        };
+        fakeServer = InProcessServerBuilder.forName(name)
+                .executor(java.util.concurrent.Executors.newCachedThreadPool(runnable -> {
+                    Thread thread = new Thread(runnable);
+                    thread.setDaemon(true);
+                    return thread;
+                }))
+                .addService(ServerInterceptors.intercept(impl, recordKey)).build().start();
+        managedChannel = InProcessChannelBuilder.forName(name).directExecutor().build();
+        return TransactionServiceGrpc.newBlockingStub(
+                ClientInterceptors.intercept(managedChannel, new IdempotencyKeyClientInterceptor()));
+    }
+
+    @Test
+    void aRetryAfterASlowFirstCall_reusesTheSameKey_andEndsWithExactlyOneTransaction() throws Exception {
+        // The first call goes past booking's deadline (1 s here; 5 s in production) but the fake, like the real
+        // transaction-service, records the transaction under the key and carries on. Booking retries with the same
+        // key and must be handed that same transaction, never a second one.
+        UUID bookingId = UUID.randomUUID();
+        UUID attemptId = UUID.randomUUID();
+        Map<String, String> transactionsByKey = new ConcurrentHashMap<>();
+        AtomicInteger calls = new AtomicInteger();
+        BookingService service = serviceWith(startSlowCapableFakeTransactionService(new TransactionServiceGrpc.TransactionServiceImplBase() {
+            @Override
+            public void initiateTransaction(InitiateTransactionRequest request,
+                                            StreamObserver<InitiateTransactionResponse> responseObserver) {
+                String key = keysSeen.get(keysSeen.size() - 1);
+                String transactionId = transactionsByKey.computeIfAbsent(key, k -> UUID.randomUUID().toString());
+                if (calls.incrementAndGet() == 1) {
+                    try {
+                        Thread.sleep(2500);   // slower than booking's deadline
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                try {
+                    responseObserver.onNext(InitiateTransactionResponse.newBuilder()
+                            .setTransactionId(transactionId).setStatus("PENDING").build());
+                    responseObserver.onCompleted();
+                } catch (RuntimeException callerGaveUp) {
+                    // The first call's caller already hit its deadline and cancelled this call.
+                }
+            }
+        }));
+        ReflectionTestUtils.setField(service, "transactionCallDeadlineSeconds", 1L);
+        stubCheckedInBooking(bookingId);
+        assignAttemptId(attemptId);
+
+        service.checkOut(bookingId, CARD);
+
+        assertThat(calls.get()).as("the first call timed out and was retried once").isEqualTo(2);
+        assertThat(keysSeen).containsExactly(attemptId.toString(), attemptId.toString());
+        assertThat(transactionsByKey).as("exactly one transaction exists for the attempt").hasSize(1);
+        verify(checkoutPaymentAttemptRepository).linkTransactionIfAbsent(attemptId, transactionsByKey.get(attemptId.toString()));
+        verify(checkoutPaymentAttemptRepository, never()).updateStatusIfCurrent(any(), any(), any());
+    }
+
+    @Test
+    void theCallDeadlineIsConfigAndDefaultsToFiveSeconds() throws Exception {
+        BookingService service = serviceWith(startFakeTransactionService(new TransactionServiceGrpc.TransactionServiceImplBase() { }));
+        assertThat(ReflectionTestUtils.getField(service, "transactionCallDeadlineSeconds")).isEqualTo(5L);
     }
 
     /** Captures the attempt passed to save, keeping the first one. */

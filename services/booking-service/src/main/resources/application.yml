@@ -99,6 +99,10 @@ booking:
     min-age: ${BOOKING_GUEST_MIN_AGE:18}
   merchant-id: ${BOOKING_MERCHANT_ID:HOTEL-001}
   checkout-timeout-minutes: ${BOOKING_CHECKOUT_TIMEOUT_MINUTES:10}
+  # How long one InitiateTransaction call for the checkout charge may take before booking retries it (same
+  # Idempotency-Key). Keep it ABOVE transaction-service's card-validation.timeout-seconds (3 s), and under the
+  # gateway's 5 s limit on the check-out route.
+  transaction-call-deadline-seconds: ${BOOKING_TRANSACTION_CALL_DEADLINE_SECONDS:5}
   # How long a guest's no-charge card check may take. Must stay under the gateway's 10 s booking timeout.
   card-validation:
     deadline-seconds: ${BOOKING_CARD_VALIDATION_DEADLINE_SECONDS:8}

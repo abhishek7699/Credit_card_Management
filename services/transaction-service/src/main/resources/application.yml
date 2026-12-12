@@ -81,7 +81,10 @@ logging:
 # (application-dev.yml) turns it on.
 card-validation:
   enabled: ${CARD_VALIDATION_ENABLED:false}
-  timeout-seconds: ${CARD_VALIDATION_TIMEOUT_SECONDS:6}
+  # One Account Validation call may take this long. Keep it BELOW booking's
+  # booking.transaction-call-deadline-seconds (5 s), so a slow Mastercard answers "unavailable" before booking
+  # gives up on the call and retries it.
+  timeout-seconds: ${CARD_VALIDATION_TIMEOUT_SECONDS:3}
   reference-prefix: ""
 
 transaction:

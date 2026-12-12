@@ -16,6 +16,7 @@ import com.creditcard.booking.domain.RoomStatus;
 import com.creditcard.booking.exception.BillNotFoundException;
 import com.creditcard.booking.exception.BookingNotFoundException;
 import com.creditcard.booking.exception.CardRequiredException;
+import com.creditcard.booking.exception.CheckoutRejectedException;
 import com.creditcard.booking.exception.InvalidBookingStateException;
 import com.creditcard.booking.exception.InvalidDateRangeException;
 import com.creditcard.booking.exception.RoomNotFoundException;
@@ -32,6 +33,7 @@ import com.creditcard.booking.repository.RoomRepository;
 import com.creditcard.transaction.grpc.v1.InitiateTransactionRequest;
 import com.creditcard.transaction.grpc.v1.InitiateTransactionResponse;
 import com.creditcard.transaction.grpc.v1.TransactionServiceGrpc;
+import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import org.slf4j.Logger;
@@ -73,6 +75,15 @@ public class BookingService {
     private static final Set<Status.Code> RETRYABLE_CODES = EnumSet.of(Status.Code.UNAVAILABLE, Status.Code.DEADLINE_EXCEEDED);
     private static final int MAX_INITIATE_ATTEMPTS = 3;
 
+    /**
+     * transaction-service sets this trailer (same two strings) on the UNAVAILABLE it answers when Mastercard Account
+     * Validation could not be reached. It means "the card was not checked", not "transaction-service is down", so it
+     * is a rejection to report, never a failure to retry.
+     */
+    static final Metadata.Key<String> REJECT_REASON =
+            Metadata.Key.of("x-reject-reason", Metadata.ASCII_STRING_MARSHALLER);
+    static final String CARD_VALIDATION_UNAVAILABLE = "CARD_VALIDATION_UNAVAILABLE";
+
     private final BookingRepository bookingRepository;
     private final RoomRepository roomRepository;
     private final BookingRoomNightRepository bookingRoomNightRepository;
@@ -86,6 +97,15 @@ public class BookingService {
     private final GuestIdentityPolicy guestIdentityPolicy;
     private final BillCalculator billCalculator;
     private final BillStore billStore;
+
+    /**
+     * How long one InitiateTransaction call for the checkout charge may take before booking gives up on that try and
+     * retries with the same key. Must stay ABOVE transaction-service's {@code card-validation.timeout-seconds}
+     * (3 s), or a slow Mastercard check looks like a lost call. Not a constructor argument so the many places that
+     * build this class by hand keep working; the default is the same as the property's.
+     */
+    @Value("${booking.transaction-call-deadline-seconds:5}")
+    private long transactionCallDeadlineSeconds = 5;
 
     public BookingService(BookingRepository bookingRepository,
                            RoomRepository roomRepository,
@@ -360,6 +380,10 @@ public class BookingService {
      * Calls InitiateTransaction with the attempt id as its Idempotency-Key. Only failures where the
      * call may not have reached transaction-service are retried, and the same key makes that retry
      * safe. Returns the transactionId, or empty when no reply arrived. The attempt then stays PENDING.
+     *
+     * <p>A rejection (bad card details, Mastercard did not match the card, Mastercard could not be asked) means
+     * transaction-service refused before it created or took anything. It is never retried. It surfaces as a
+     * {@link CheckoutRejectedException} carrying transaction-service's message, and see {@link #rejected}.
      */
     private Optional<String> initiateWithRetry(CheckoutPaymentAttempt attempt, CardDetails card) {
         InitiateTransactionRequest grpcRequest = InitiateTransactionRequest.newBuilder()
@@ -375,10 +399,15 @@ public class BookingService {
         for (int i = 1; i <= MAX_INITIATE_ATTEMPTS; i++) {
             try {
                 InitiateTransactionResponse response = IdempotencyKeyClientInterceptor.withKey(key,
-                        () -> transactionServiceBlockingStub.withWaitForReady().withDeadlineAfter(5, TimeUnit.SECONDS)
+                        () -> transactionServiceBlockingStub.withWaitForReady()
+                                .withDeadlineAfter(transactionCallDeadlineSeconds, TimeUnit.SECONDS)
                                 .initiateTransaction(grpcRequest));
                 return Optional.of(response.getTransactionId());
             } catch (StatusRuntimeException e) {
+                Optional<CheckoutRejectedException.Kind> rejection = rejectionKind(e);
+                if (rejection.isPresent()) {
+                    throw rejected(attempt, rejection.get(), e, i);
+                }
                 if (!RETRYABLE_CODES.contains(e.getStatus().getCode())) {
                     log.warn("InitiateTransaction for checkout attempt {} failed with {}; not retrying — the attempt "
                             + "stays PENDING until the sweep resolves it by key", key, e.getStatus().getCode());
@@ -391,6 +420,68 @@ public class BookingService {
         log.warn("InitiateTransaction for checkout attempt {} got no reply after {} attempts; the attempt stays "
                 + "PENDING until the sweep resolves it by key", key, MAX_INITIATE_ATTEMPTS);
         return Optional.empty();
+    }
+
+    /** Which kind of rejection this is, or empty when it is any other failure (including a plain UNAVAILABLE). */
+    private static Optional<CheckoutRejectedException.Kind> rejectionKind(StatusRuntimeException e) {
+        return switch (e.getStatus().getCode()) {
+            case INVALID_ARGUMENT -> Optional.of(CheckoutRejectedException.Kind.CARD_INVALID);
+            case FAILED_PRECONDITION -> Optional.of(CheckoutRejectedException.Kind.CARD_NOT_VERIFIED);
+            case UNAVAILABLE -> {
+                Metadata trailers = Status.trailersFromThrowable(e);
+                boolean cardCheckDown = trailers != null && CARD_VALIDATION_UNAVAILABLE.equals(trailers.get(REJECT_REASON));
+                yield cardCheckDown ? Optional.of(CheckoutRejectedException.Kind.CARD_CHECK_UNAVAILABLE) : Optional.empty();
+            }
+            default -> Optional.empty();
+        };
+    }
+
+    /**
+     * transaction-service's card-check messages name the request fields ("card_number must be 13-19 digits"). Staff
+     * read them on screen, so the field names become plain words and the first letter a capital. The wording stays
+     * transaction-service's; nothing is added about the card.
+     */
+    static String readable(String description) {
+        String text = description
+                .replace("card_number", "card number")
+                .replace("card_expiry", "card expiry")
+                .replace("cardholder_name", "cardholder name")
+                .replace("cvv", "CVV");
+        return Character.toUpperCase(text.charAt(0)) + text.substring(1);
+    }
+
+    /**
+     * transaction-service rejected the charge. On the FIRST call nothing else can be in flight for this attempt, and
+     * transaction-service refuses before it creates anything, so the attempt is marked FAILED right away and the
+     * booking goes back to CHECKED_IN: staff see the reason and can try another card (a new attempt, a new key).
+     *
+     * <p>On a LATER call (an earlier one timed out or lost its reply) that is not safe to conclude: the earlier call
+     * may still be finishing and may yet create the transaction. Marking the attempt FAILED could then leave a charge
+     * with no checkout, so the attempt stays PENDING and the sweep settles it by key. Staff still get the reason.
+     */
+    private CheckoutRejectedException rejected(CheckoutPaymentAttempt attempt, CheckoutRejectedException.Kind kind,
+                                               StatusRuntimeException e, int callNumber) {
+        String description = e.getStatus().getDescription();
+        String message;
+        if (description == null || description.isBlank()) {
+            message = switch (kind) {
+                case CARD_INVALID -> "The card details are not valid.";
+                case CARD_NOT_VERIFIED -> "The card could not be verified. Check the card details or use another card.";
+                case CARD_CHECK_UNAVAILABLE -> "The card could not be checked right now. Please try again in a moment.";
+            };
+        } else {
+            message = kind == CheckoutRejectedException.Kind.CARD_INVALID ? readable(description) : description;
+        }
+        if (callNumber == 1) {
+            checkoutPaymentLedger.applyOutcome(attempt, CheckoutPaymentLedger.OUTCOME_FAILED);
+            log.warn("Checkout attempt {} rejected ({}): attempt marked FAILED, booking back to CHECKED_IN",
+                    attempt.getId(), kind);
+        } else {
+            log.warn("Checkout attempt {} rejected ({}) on call {}, after an earlier call got no reply: the attempt stays "
+                    + "PENDING because that earlier call may still create a transaction; the sweep resolves it by key",
+                    attempt.getId(), kind, callNumber);
+        }
+        return new CheckoutRejectedException(kind, message);
     }
 
     /**
