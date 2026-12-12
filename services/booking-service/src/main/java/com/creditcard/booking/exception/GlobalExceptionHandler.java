@@ -2,6 +2,7 @@ package com.creditcard.booking.exception;
 
 import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -73,6 +74,18 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
     public Map<String, String> handleCardValidationUnavailable(CardValidationUnavailableException ex) {
         return Map.of("error", ex.getMessage());
+    }
+
+    /** The checkout charge was refused before any payment: 400 bad card details, 402 card not verified by Mastercard,
+     *  503 Mastercard could not be asked. The body carries transaction-service's fixed message for the staff app. */
+    @ExceptionHandler(CheckoutRejectedException.class)
+    public ResponseEntity<Map<String, String>> handleCheckoutRejected(CheckoutRejectedException ex) {
+        HttpStatus status = switch (ex.getKind()) {
+            case CARD_INVALID -> HttpStatus.BAD_REQUEST;
+            case CARD_NOT_VERIFIED -> HttpStatus.PAYMENT_REQUIRED;
+            case CARD_CHECK_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
+        };
+        return ResponseEntity.status(status).body(Map.of("error", ex.getMessage()));
     }
 
     @ExceptionHandler(InvalidIdempotencyKeyException.class)
