@@ -1386,8 +1386,9 @@ print('')
   resp=$(curl -s -w '\n%{http_code}' "http://localhost:${GW_PORT}/api/v1/bookings/${booking_id}" \
     -H "Authorization: Bearer ${FRONT_DESK_JWT}" 2>/dev/null)
   body=$(echo "$resp" | sed '$d')
+  # The 18.50 extra carries 6% sales tax (1.11), so it adds 19.61 to the balance.
   local expected_balance
-  expected_balance=$(python3 -c "print(round(float('${room_balance}') + 18.50, 2))" 2>/dev/null || echo "")
+  expected_balance=$(python3 -c "print(round(float('${room_balance}') + 19.61, 2))" 2>/dev/null || echo "")
   local actual_balance
   actual_balance=$(echo "$body" | python3 -c "import sys,json; print(json.load(sys.stdin).get('balanceDue',''))" 2>/dev/null || echo "")
   if [[ "$actual_balance" != "$expected_balance" ]]; then
