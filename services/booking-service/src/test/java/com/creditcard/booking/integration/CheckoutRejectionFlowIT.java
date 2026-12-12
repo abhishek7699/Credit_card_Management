@@ -269,6 +269,54 @@ class CheckoutRejectionFlowIT {
         assertThat(statusOf(booking)).isEqualTo(BookingStatus.CHECKOUT_PENDING);
     }
 
+    // ---- clicking check-out again while an attempt is PENDING can never start a second charge ----
+
+    @Test
+    void clickingCheckOutAgainWhileAnAttemptIsPending_isRefused_andStartsNoSecondCharge() throws Exception {
+        Booking booking = seedCheckedInBookingWithABalance();
+
+        mockMvc.perform(post("/api/v1/bookings/{id}/check-out", booking.getId())
+                        .contentType(MediaType.APPLICATION_JSON).content(checkOutBody(GOOD_CARD)))
+                .andExpect(status().isOk());
+        assertThat(statusOf(booking)).isEqualTo(BookingStatus.CHECKOUT_PENDING);
+
+        // The second click arrives while the first attempt is still PENDING (its outcome has not come back).
+        mockMvc.perform(post("/api/v1/bookings/{id}/check-out", booking.getId())
+                        .contentType(MediaType.APPLICATION_JSON).content(checkOutBody(GOOD_CARD)))
+                .andExpect(status().isConflict());
+
+        assertThat(INITIATE_CALLS.get()).as("the payment service was asked to charge once").isEqualTo(1);
+        assertThat(attemptsOf(booking)).singleElement()
+                .satisfies(a -> assertThat(a.getStatus()).isEqualTo(CheckoutAttemptStatus.PENDING));
+    }
+
+    @Test
+    void twoCheckOutsAtTheSameInstant_startExactlyOneCharge() throws Exception {
+        Booking booking = seedCheckedInBookingWithABalance();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+        try {
+            java.util.concurrent.Callable<Integer> click = () -> {
+                go.await();
+                return mockMvc.perform(post("/api/v1/bookings/{id}/check-out", booking.getId())
+                                .contentType(MediaType.APPLICATION_JSON).content(checkOutBody(GOOD_CARD)))
+                        .andReturn().getResponse().getStatus();
+            };
+            java.util.concurrent.Future<Integer> first = pool.submit(click);
+            java.util.concurrent.Future<Integer> second = pool.submit(click);
+            go.countDown();
+
+            List<Integer> statuses = List.of(first.get(30, java.util.concurrent.TimeUnit.SECONDS),
+                    second.get(30, java.util.concurrent.TimeUnit.SECONDS)).stream().sorted().toList();
+
+            assertThat(statuses).as("one click wins, the other is refused").containsExactly(200, 409);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(INITIATE_CALLS.get()).as("exactly one charge was started").isEqualTo(1);
+        assertThat(attemptsOf(booking)).as("exactly one checkout attempt exists").hasSize(1);
+    }
+
     @Test
     void mastercardUnavailable_answers503WithTheMessage_isNotRetried_andTheAttemptIsFailed() throws Exception {
         Booking booking = seedCheckedInBookingWithABalance();
