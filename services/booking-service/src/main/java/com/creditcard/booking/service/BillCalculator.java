@@ -15,9 +15,9 @@ import java.util.List;
  * <pre>
  *   ROOM       = the stay's room charge
  *   SVC        = round(rate x ROOM)
- *   TAX_SALES  = round(rate x (ROOM + SVC))
- *   TAX_OCC    = round(rate x ROOM)
- *   extras     = each charge added during the stay, untaxed
+ *   TAX_SALES  = round(rate x (ROOM + SVC + extras))   extras are taxable
+ *   TAX_OCC    = round(rate x ROOM)                    occupancy tax is on the room only
+ *   extras     = each charge added during the stay (each rounded on its own)
  *   subtotal   = ROOM + SVC + extras          totalTax = TAX_SALES + TAX_OCC
  *   grandTotal = subtotal + totalTax          (this is what is charged)
  * </pre>
@@ -37,7 +37,6 @@ public class BillCalculator {
     public Bill calculate(BigDecimal roomCharge, List<Charge> extras) {
         BigDecimal room = money(roomCharge);
         BigDecimal serviceFee = of(room, properties.getServiceFee());
-        BigDecimal salesTax = of(room.add(serviceFee), properties.getSalesTax());
         BigDecimal occupancyTax = of(room, properties.getOccupancyTax());
 
         List<BillLine> lines = new ArrayList<>();
@@ -50,6 +49,7 @@ public class BillCalculator {
             lines.add(new BillLine("EXTRA_" + extra.getType().name(), extra.getDescription(), amount, false));
             subtotal = subtotal.add(amount);
         }
+        BigDecimal salesTax = of(subtotal, properties.getSalesTax());   // subtotal = room + service fee + extras
         lines.add(new BillLine(properties.getSalesTax().getCode(), properties.getSalesTax().getDescription(),
                 salesTax, true));
         lines.add(new BillLine(properties.getOccupancyTax().getCode(), properties.getOccupancyTax().getDescription(),

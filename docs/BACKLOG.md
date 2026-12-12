@@ -163,9 +163,13 @@ These were named up front as out of scope for every layer until explicitly start
 - **Staff cannot edit a booking's identity details after it is made**: there is no booking-edit API yet.
 - **The role check reads the gateway's `X-User-Role` header**: booking-service trusts it, so it must stay reachable only through the gateway.
 
+## Test environment
+
+- **`BookingServiceConcurrencyTest` is flaky locally**: it failed twice when run on its own, on `origin/main` and on a feature branch alike, with `initializationError` from `ContainerLaunchException` / `HttpWaitStrategy` timeout (`SocketException`) while waiting for its CockroachDB Testcontainer to answer its health check, then passed in a full booking-service run. Not caused by a code change; looks like a local Docker/port timing problem. CI (`ci.yml`, `./gradlew build jacocoTestCoverageVerification`) does run it, as an ordinary booking-service test. Investigate why the container health check is slow or unreliable locally.
+
 ## Checkout bill: taxes and cost codes
 
-- **Extras (minibar, room service, laundry) are untaxed**: the brief lists only ROOM, SVC and the two taxes, so extras appear as `EXTRA_<type>` lines with no tax and no cost-code configuration. Say if they should carry tax.
+- **Extras (minibar, room service, laundry) carry sales tax** (`TAX_SALES` is on room + service fee + extras); occupancy tax stays on the room only. Extras still have no cost-code configuration of their own (`EXTRA_<type>`).
 - **Stays checked out before V16 have no stored bill**: `GET /bookings/{id}/bill` returns 404 for them, and they show no balance.
 - **The room board's "balance due" flag still uses room + extras, without tax**: it only decides whether the flag is on, and the tax can only make a real balance larger. The checkout screen and the charge use the full bill.
 - **Pre-rework "legacy" bookings (room paid at booking) now owe the service fee and taxes on that room at checkout**, since those were never charged.

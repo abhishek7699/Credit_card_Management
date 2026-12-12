@@ -72,10 +72,10 @@ idempotency:
 # Charge lines on a guest's bill, each with a cost code and a rate. Overridable by environment variable.
 #   ROOM       the room charge (nights x rate), taxable
 #   SVC        service fee: rate x room charge
-#   TAX_SALES  sales tax: rate x (room charge + service fee)
+#   TAX_SALES  sales tax: rate x (room charge + service fee + extras)
 #   TAX_OCC    occupancy tax: rate x room charge
 # Every line is rounded HALF_UP to 2 decimals on its own. Extras added during the stay (minibar etc.) are
-# listed untaxed under EXTRA_<type>.
+# listed under EXTRA_<type> and carry sales tax (occupancy tax is on the room only).
 billing:
   room:
     code: ${BILLING_ROOM_CODE:ROOM}

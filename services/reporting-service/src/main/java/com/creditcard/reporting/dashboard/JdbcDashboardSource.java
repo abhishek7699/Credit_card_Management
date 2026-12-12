@@ -17,12 +17,15 @@ import java.util.List;
 @Repository
 public class JdbcDashboardSource implements DashboardSource {
 
-    /** Only a bill that was paid counts: one charged through an AUTHORIZED attempt, or a zero-balance checkout (no attempt). */
+    /**
+     * Only a bill that was paid counts: one charged through an AUTHORIZED attempt, or a zero-balance checkout (no
+     * attempt). The sale is dated by when that happened: the attempt's last update (the moment it became
+     * AUTHORIZED), or the bill's creation for a zero-balance checkout. So an early checkout counts on the day it
+     * was done, not on the booking's planned check-out date.
+     */
     private static final String PAID_BILL_JOIN = """
             JOIN checkout_bills b ON b.booking_id = bk.id
-                 AND (b.attempt_id IS NULL
-                      OR b.attempt_id IN (SELECT a.id FROM checkout_payment_attempts a
-                                          WHERE a.booking_id = bk.id AND a.status = 'AUTHORIZED'))
+            LEFT JOIN checkout_payment_attempts a ON a.id = b.attempt_id AND a.status = 'AUTHORIZED'
             JOIN checkout_bill_lines l ON l.bill_id = b.id
             """;
 
@@ -37,19 +40,22 @@ public class JdbcDashboardSource implements DashboardSource {
     @Override
     public List<SalesDay> salesByDay(LocalDate from, LocalDate to) {
         String sql = """
-                SELECT bk.check_out AS day,
+                SELECT CAST(COALESCE(a.updated_at, b.created_at) AT TIME ZONE 'UTC' AS DATE) AS day,
                        COUNT(DISTINCT bk.id) AS sales,
                        COALESCE(SUM(CASE WHEN l.is_tax THEN 0 ELSE l.amount END), 0) AS excl_tax,
                        COALESCE(SUM(CASE WHEN l.is_tax THEN l.amount ELSE 0 END), 0) AS tax
                 FROM bookings bk
                 """ + PAID_BILL_JOIN + """
-                WHERE bk.status = 'CHECKED_OUT' AND bk.check_out BETWEEN ? AND ?
-                GROUP BY bk.check_out
+                WHERE bk.status = 'CHECKED_OUT'
+                  AND (b.attempt_id IS NULL OR a.id IS NOT NULL)
+                  AND COALESCE(a.updated_at, b.created_at) >= ? AND COALESCE(a.updated_at, b.created_at) < ?
+                GROUP BY CAST(COALESCE(a.updated_at, b.created_at) AT TIME ZONE 'UTC' AS DATE)
                 """;
         return bookingQuery(() -> bookingDb.jdbc().query(sql,
                 (rs, i) -> new SalesDay(rs.getDate("day").toLocalDate(), rs.getLong("sales"),
                         rs.getBigDecimal("excl_tax"), rs.getBigDecimal("tax")),
-                Date.valueOf(from), Date.valueOf(to)));
+                Timestamp.from(from.atStartOfDay().toInstant(ZoneOffset.UTC)),
+                Timestamp.from(to.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC))));
     }
 
     @Override
