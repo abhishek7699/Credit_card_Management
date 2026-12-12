@@ -2,6 +2,7 @@ import { useCheckOutMutation } from '../booking/bookingApi';
 import { BillTable } from '../booking/BillTable';
 import { CheckOutCardForm } from '../booking/CheckOutCardForm';
 import { alertError, alertSuccess, btnPrimary, stateText } from '../../components/ui';
+import { serverMessage } from '../../components/apiError';
 import type { BookingStatus, CardDetails } from '../../types/staff';
 
 interface CheckOutActionProps {
@@ -16,9 +17,13 @@ interface CheckOutActionProps {
  *  submitted, status/balanceDue (polled by the caller via useGetBookingQuery, which
  *  keeps polling while CHECKOUT_PENDING) drive what's shown next — not local
  *  component state — so a declined card correctly falls back to the card form
- *  again rather than getting stuck on a one-shot "done" flag. */
+ *  again rather than getting stuck on a one-shot "done" flag.
+ *
+ *  When the server refuses the card (bad details, not verified by Mastercard, or the check
+ *  unavailable) it answers with a message, and that exact message is shown above the card form,
+ *  which stays open so staff can try another card. The wording and the decision are the backend's. */
 export function CheckOutAction({ bookingId, guestName, status, balanceDue }: CheckOutActionProps) {
-  const [checkOut, { isLoading, isError }] = useCheckOutMutation();
+  const [checkOut, { isLoading, isError, error }] = useCheckOutMutation();
 
   if (status === 'CHECKED_OUT') {
     return <p className={alertSuccess}>Checked out.</p>;
@@ -56,7 +61,7 @@ export function CheckOutAction({ bookingId, guestName, status, balanceDue }: Che
         <BillTable bookingId={bookingId} />
         {isError && (
           <div role="alert" className={alertError}>
-            Checkout was declined or failed. Please try a different card.
+            {serverMessage(error) ?? 'Checkout was declined or failed. Please try a different card.'}
           </div>
         )}
         <CheckOutCardForm onSubmit={handleCardSubmit} isSubmitting={isLoading} />
@@ -67,7 +72,11 @@ export function CheckOutAction({ bookingId, guestName, status, balanceDue }: Che
   return (
     <div className="space-y-4">
       <p className={stateText}>{guestName ?? 'This guest'} is currently occupying this room.</p>
-      {isError && <div role="alert" className={alertError}>Check-out didn&apos;t go through. Tap Check Out to try again.</div>}
+      {isError && (
+        <div role="alert" className={alertError}>
+          {serverMessage(error) ?? "Check-out didn't go through. Tap Check Out to try again."}
+        </div>
+      )}
       <button type="button" onClick={handleNoBalanceClick} disabled={isLoading} className={btnPrimary}>
         {isLoading ? 'Checking out…' : 'Check Out'}
       </button>

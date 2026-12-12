@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { greetingFor } from './greeting';
-import { errorMessage } from './apiError';
+import { errorMessage } from '../../components/apiError';
 import { formatMoney, localIsoDate, nightsLabel } from './format';
 import { validateGuestForm } from './validation';
 

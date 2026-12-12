@@ -9,9 +9,10 @@ import { CheckOutAction } from './CheckOutAction';
 import type { BookingStatus } from '../../types/staff';
 
 const mockTrigger = vi.fn();
-const mockMutationState: { isLoading: boolean; isError: boolean } = {
+const mockMutationState: { isLoading: boolean; isError: boolean; error: unknown } = {
   isLoading: false,
   isError: false,
+  error: undefined,
 };
 
 vi.mock('../booking/bookingApi', async () => {
@@ -48,6 +49,7 @@ beforeEach(() => {
   server.use(http.get('*/api/v1/bookings/b1/bill', () => HttpResponse.json(BILL)));
   mockMutationState.isLoading = false;
   mockMutationState.isError = false;
+  mockMutationState.error = undefined;
   mockTrigger.mockReset();
   mockTrigger.mockReturnValue({ unwrap: () => Promise.resolve({}) });
 });
@@ -84,8 +86,17 @@ test('zero balance: a failed check-out shows an inline error and stays on the ac
   renderAction();
   await userEvent.click(screen.getByRole('button', { name: /check out/i }));
 
-  expect(screen.getByRole('alert')).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent("Check-out didn't go through. Tap Check Out to try again.");
   expect(screen.getByRole('button', { name: /check out/i })).toBeInTheDocument();
+});
+
+test('zero balance: a failed check-out shows the server message when it sent one', async () => {
+  mockTrigger.mockReturnValue({ unwrap: () => Promise.reject(new Error('conflict')) });
+  mockMutationState.isError = true;
+  mockMutationState.error = { status: 409, data: { error: 'booking must be CHECKED_IN to check out' } };
+  renderAction();
+
+  expect(screen.getByRole('alert')).toHaveTextContent('booking must be CHECKED_IN to check out');
 });
 
 test('zero balance: the button is disabled and shows a loading label while in flight', () => {
@@ -149,8 +160,23 @@ test('balance due: a declined/failed outcome shows an inline error, card form st
   await userEvent.type(screen.getByLabelText(/cardholder name/i), 'Jane Doe');
   await userEvent.click(screen.getByRole('button', { name: /charge and check out/i }));
 
-  expect(screen.getByRole('alert')).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('Checkout was declined or failed. Please try a different card.');
   expect(screen.getByLabelText(/card number/i)).toBeInTheDocument();
+});
+
+// The backend words the reason; the screen shows it as sent and keeps the card form open for another card.
+test.each([
+  [400, 'Card number is not a valid card number'],
+  [402, 'Card could not be verified with Mastercard. Check the card details or use another card.'],
+  [503, 'Card validation is temporarily unavailable. Please retry shortly.'],
+])('balance due: a %i rejection shows the server message and the card form stays open', (status, message) => {
+  mockMutationState.isError = true;
+  mockMutationState.error = { status, data: { error: message } };
+  renderAction('Jane Doe', 'CHECKED_IN', 24.5);
+
+  expect(screen.getByRole('alert')).toHaveTextContent(message);
+  expect(screen.getByLabelText(/card number/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /charge and check out/i })).toBeEnabled();
 });
 
 test('balance due: the itemized bill is shown above the card form', async () => {
