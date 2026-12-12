@@ -133,10 +133,18 @@ public class TransactionGrpcService extends TransactionServiceGrpc.TransactionSe
         // Mastercard Account Validation, for Mastercard cards only and only when switched on (a Visa, or the switch
         // being off, is "not checked" and goes straight on). It runs before the card is tokenized or stored, and it
         // never approves on an unknown answer.
+        //
+        // A retry of a request that already created its transaction (same Idempotency-Key, e.g. booking retrying after
+        // the first call was slow) is a replay: the card was cleared the first time, the stored result is returned
+        // below, and nothing new is created. It must not be checked again, because a second check that failed or
+        // timed out would reject a payment that already exists.
+        boolean replay = idempotencyKey != null && transactionService.findByIdempotencyKey(idempotencyKey).isPresent();
         String cardValidationReference = null;
         try {
-            Optional<CardValidationService.Outcome> verdict = cardValidationService.verifyForPayment(
-                    request.getCardNumber(), request.getCardExpiry(), request.getCvv(), request.getCardholderName());
+            Optional<CardValidationService.Outcome> verdict = replay
+                    ? Optional.empty()
+                    : cardValidationService.verifyForPayment(
+                            request.getCardNumber(), request.getCardExpiry(), request.getCvv(), request.getCardholderName());
             if (verdict.isPresent()) {
                 if (verdict.get().status() == CardValidationService.Status.NOT_MATCHED) {
                     // The gateway answers 402. Fixed text: nothing about the card goes back, and nothing is stored.

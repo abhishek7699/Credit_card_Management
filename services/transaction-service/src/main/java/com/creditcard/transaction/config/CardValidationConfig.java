@@ -20,7 +20,7 @@ public class CardValidationConfig {
     @Bean
     @ConditionalOnProperty(name = "card-validation.enabled", havingValue = "true")
     public AccountValidationClient accountValidationClient(
-            @Value("${card-validation.timeout-seconds:6}") long timeoutSeconds) throws Exception {
+            @Value("${card-validation.timeout-seconds:3}") long timeoutSeconds) throws Exception {
         return buildClient(System.getenv(), Duration.ofSeconds(timeoutSeconds));
     }
 
