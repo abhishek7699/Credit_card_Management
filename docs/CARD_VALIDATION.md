@@ -51,8 +51,30 @@ anything is stored. The staff checkout charge reaches transaction-service throug
   number, expiry or CVV. It is null for a card that was not checked.
 - **Switch**: the same `card-validation.enabled` as above. Off by default, so CI and the e2e need no credentials and no
   card is checked. The `docker-compose.card-validation-dev.yml` overlay turns it on.
-- A staff **checkout** that is rejected does not show the rejection on screen: booking-service leaves that payment attempt
-  pending until its sweep expires it and puts the booking back to checked in (the same as any non-retryable rejection today).
+
+### Staff checkout: a rejected card is shown, and staff can try another
+
+When transaction-service refuses the checkout charge (bad card details, Mastercard did not match the card, or Mastercard
+could not be asked), booking-service marks that checkout attempt **FAILED at once**, puts the booking back to checked in,
+and answers the staff app with the reason: **400** (card details), **402** (not verified by Mastercard) or **503** (check
+unavailable), body `{"error":"<message>"}`. The staff checkout screen shows that message above the card form, which stays
+open for another card. The wording comes from the backend (booking turns `card_number` into "Card number" and so on); the
+screen only displays it. A rejection is never retried.
+
+One case stays pending on purpose: if an earlier call for the same attempt got no reply (a timeout) and a **later** call is
+then rejected, the earlier call may still be finishing and may yet create the transaction, so booking does not mark the
+attempt failed. Staff still see the message, and the sweep settles the attempt by its key.
+
+### Timeouts and retries
+
+- `card-validation.timeout-seconds` (transaction-service, env `CARD_VALIDATION_TIMEOUT_SECONDS`): **3 s**, how long one
+  Mastercard call may take.
+- `booking.transaction-call-deadline-seconds` (booking-service, env `BOOKING_TRANSACTION_CALL_DEADLINE_SECONDS`): **5 s**, how
+  long booking waits for one charge call before retrying. Keep it above the validation timeout, so a slow Mastercard
+  answers "unavailable" before booking gives up on the call.
+- A booking retry reuses the attempt's id as the `Idempotency-Key`, so it can never create a second payment. If the first,
+  slow call did create the transaction, the retry gets that same transaction back, and transaction-service does not call
+  Mastercard again for a request whose key already has a transaction.
 
 ### See it in Postman (needs the sandbox keys, started with the overlay as above)
 
