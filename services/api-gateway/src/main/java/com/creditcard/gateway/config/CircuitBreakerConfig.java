@@ -1,6 +1,7 @@
 package com.creditcard.gateway.config;
 
 import io.github.resilience4j.timelimiter.TimeLimiterConfig;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.circuitbreaker.resilience4j.ReactiveResilience4JCircuitBreakerFactory;
 import org.springframework.cloud.circuitbreaker.resilience4j.Resilience4JConfigBuilder;
 import org.springframework.cloud.client.circuitbreaker.Customizer;
@@ -23,8 +24,19 @@ public class CircuitBreakerConfig {
      * here is how every other route keeps its unaffected default.
      */
     private static final String BOOKING_SUBMIT_CB = "booking-submit-cb";
+    /** The check-out route's own breaker id (see RouteConfig). Only this id gets the checkout timeout below. */
+    private static final String BOOKING_CHECKOUT_CB = "booking-checkout-cb";
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration BOOKING_SUBMIT_TIMEOUT = Duration.ofSeconds(10);
+
+    /**
+     * How long the gateway waits for the check-out route. It comes from configuration
+     * ({@code gateway.circuit-breaker.checkout-timeout}, env GATEWAY_CHECKOUT_TIMEOUT), not from code. booking-service
+     * tries the charge up to three times with a 5 s deadline each, so this must be longer than one try. The initializer
+     * is the same value as the setting's default, so a hand-built instance (tests) behaves like the running app.
+     */
+    @Value("${gateway.circuit-breaker.checkout-timeout:15s}")
+    private Duration checkoutTimeout = Duration.ofSeconds(15);
 
     @Bean
     public Customizer<ReactiveResilience4JCircuitBreakerFactory> defaultCircuitBreakerCustomizer() {
@@ -38,6 +50,9 @@ public class CircuitBreakerConfig {
     }
 
     Duration timeoutFor(String id) {
+        if (BOOKING_CHECKOUT_CB.equals(id)) {
+            return checkoutTimeout;
+        }
         return BOOKING_SUBMIT_CB.equals(id) ? BOOKING_SUBMIT_TIMEOUT : DEFAULT_TIMEOUT;
     }
 }

@@ -123,6 +123,69 @@ class BookingCircuitBreakerIntegrationTest {
         assertThat(elapsed).isLessThan(Duration.ofSeconds(10));   // and within the new one
     }
 
+    // ---- check-out: its own breaker, 15 s ----
+
+    private static final String CHECK_OUT_URL = "/api/v1/bookings/11111111-1111-1111-1111-111111111111/check-out";
+    private static final String CARD_BODY = "{\"card\":{\"cardNumber\":\"4111111111111111\",\"expiry\":\"12/50\","
+            + "\"cvv\":\"123\",\"cardholderName\":\"Jane\"}}";
+
+    @Test
+    void checkOut_survivesA7SecondBackendDelay_insteadOfAGenericFallback() {
+        wireMock.stubFor(post(urlPathEqualTo(CHECK_OUT_URL)).willReturn(aResponse()
+                .withStatus(200)
+                .withHeader("Content-Type", "application/json")
+                .withFixedDelay(7000)
+                .withBody("{\"bookingId\":\"11111111-1111-1111-1111-111111111111\",\"status\":\"CHECKOUT_PENDING\"}")));
+
+        Instant start = Instant.now();
+        webClient.mutate().responseTimeout(Duration.ofSeconds(20)).build()
+                .post().uri(CHECK_OUT_URL)
+                .header(HttpHeaders.AUTHORIZATION, frontDeskBearerToken("staff-cb-3"))
+                .header("Content-Type", "application/json")
+                .bodyValue(CARD_BODY)
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.status").isEqualTo("CHECKOUT_PENDING");
+
+        Duration elapsed = Duration.between(start, Instant.now());
+        assertThat(elapsed).isGreaterThan(Duration.ofSeconds(5));   // past the old 5 s limit
+        assertThat(elapsed).isLessThan(Duration.ofSeconds(15));
+    }
+
+    @Test
+    void checkOut_aBackendRejection402_reachesTheStaffAppWithItsOwnMessage() {
+        wireMock.stubFor(post(urlPathEqualTo(CHECK_OUT_URL)).willReturn(aResponse()
+                .withStatus(402)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":\"Card could not be verified with Mastercard. Check the card details or use another card.\"}")));
+
+        webClient.post().uri(CHECK_OUT_URL)
+                .header(HttpHeaders.AUTHORIZATION, frontDeskBearerToken("staff-cb-4"))
+                .header("Content-Type", "application/json")
+                .bodyValue(CARD_BODY)
+                .exchange()
+                .expectStatus().isEqualTo(402)
+                .expectBody().jsonPath("$.error")
+                .isEqualTo("Card could not be verified with Mastercard. Check the card details or use another card.");
+    }
+
+    @Test
+    void checkOut_aBackend503WithAMessage_isNotReplacedByTheGenericFallback() {
+        wireMock.stubFor(post(urlPathEqualTo(CHECK_OUT_URL)).willReturn(aResponse()
+                .withStatus(503)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":\"Card validation is temporarily unavailable. Please retry shortly.\"}")));
+
+        webClient.post().uri(CHECK_OUT_URL)
+                .header(HttpHeaders.AUTHORIZATION, frontDeskBearerToken("staff-cb-5"))
+                .header("Content-Type", "application/json")
+                .bodyValue(CARD_BODY)
+                .exchange()
+                .expectStatus().isEqualTo(503)
+                .expectBody().jsonPath("$.error")
+                .isEqualTo("Card validation is temporarily unavailable. Please retry shortly.");
+    }
+
     @Test
     void roomSearch_stillFallsBackOnTheSameSevenSecondDelay_becauseItsBreakerStaysAtFiveSeconds() {
         wireMock.stubFor(get(urlPathEqualTo("/api/v1/rooms")).willReturn(aResponse()
