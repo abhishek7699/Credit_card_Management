@@ -98,6 +98,9 @@ booking:
   guest:
     min-age: ${BOOKING_GUEST_MIN_AGE:18}
   merchant-id: ${BOOKING_MERCHANT_ID:HOTEL-001}
+  # Booking events to other services (the guest's confirmation email). Off only in tests with no Kafka broker.
+  events:
+    enabled: ${BOOKING_EVENTS_ENABLED:true}
   checkout-timeout-minutes: ${BOOKING_CHECKOUT_TIMEOUT_MINUTES:10}
   # How long one InitiateTransaction call for the checkout charge may take before booking retries it (same
   # Idempotency-Key). Keep it ABOVE transaction-service's card-validation.timeout-seconds (3 s), and under the

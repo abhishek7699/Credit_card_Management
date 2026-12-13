@@ -89,9 +89,9 @@ These were named up front as out of scope for every layer until explicitly start
   is a flat amount of a fixed type; nothing in this layer computes tax, applies
   a discount, splits a balance across multiple cards, reverses a charge, or
   produces any printable/exportable document (spec.md Assumptions).
-- **No email or SMS confirmation sent for a new booking**: staff see it
-  confirmed on screen immediately; notifying the guest some other way is out
-  of scope here (spec.md Assumptions).
+- **Booking confirmation: email only, and only for online (guest) bookings**: a guest who gives an email address gets
+  one email with the estimated bill lines and total (booking-service -> `booking.confirmed` -> notification-service).
+  Staff-made bookings and SMS do not send one.
 - **Charges are add-only**: there is no way to edit or remove a charge once
   added, by design — a correction mechanism is out of scope for this layer.
 - **`CancellationReason`'s four pre-rework values are dormant**:
@@ -183,3 +183,13 @@ These were named up front as out of scope for every layer until explicitly start
 - **Only stays checked out after the bill was stored (V16) have revenue**: earlier checkouts have no bill lines.
 - **Kubernetes is not wired for this**: booking-service has no k8s manifests yet, so there the dashboard answers 503 ("Booking data is not configured"). Compose sets `REPORTING_BOOKING_DB_URL` and the `reporting_ro` database user comes from booking-service's V17 migration.
 - **`reporting_ro` has no password** because the cluster runs `--insecure`; a secured cluster needs one (`REPORTING_BOOKING_DB_PASSWORD`).
+
+## Booking estimate and confirmation email
+
+- **`booking.confirmed` has no outbox**: booking-service sends the event after the booking commits and only logs a
+  failure, so if Kafka is down at that moment the guest's email is never sent (the booking itself is fine).
+  Add a transactional outbox, as transaction-service has, if the email must be reliable.
+- **The estimate does not check availability**: `GET /api/v1/public/estimate` prices a room and dates only; the
+  booking itself still refuses a taken room. It checks the same stay-length and date rules as a booking.
+- **The estimate is for the room only**: extras are not known until the stay, so the bill at checkout can be higher.
+- **The email is plain text, English only, with no unsubscribe or resend**.

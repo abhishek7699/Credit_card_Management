@@ -103,14 +103,48 @@ class PublicBookingControllerTest {
         UUID bookingId = UUID.randomUUID();
         when(onlineBookingService.book(any(), any())).thenReturn(new PublicBookingResponse(bookingId,
                 BookingStatus.CONFIRMED, "102", "STANDARD", LocalDate.of(2030, 1, 10), LocalDate.of(2030, 1, 12),
-                2, new BigDecimal("258.00"), true));
+                2, new BigDecimal("258.00"), true,
+                new com.creditcard.booking.controller.dto.BillEstimate("USD", List.of(
+                        new com.creditcard.booking.controller.dto.BillResponse.Line("ROOM", "Room charge", new BigDecimal("258.00"), false)),
+                        new BigDecimal("258.00"), BigDecimal.ZERO, new BigDecimal("258.00"))));
 
         mockMvc.perform(post("/api/v1/public/bookings").contentType(APPLICATION_JSON).content(VALID_BOOKING))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.bookingId").value(bookingId.toString()))
                 .andExpect(jsonPath("$.status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.total").value(258.00))
-                .andExpect(jsonPath("$.payAtCheckout").value(true));
+                .andExpect(jsonPath("$.payAtCheckout").value(true))
+                .andExpect(jsonPath("$.estimate.lines[0].costCode").value("ROOM"))
+                .andExpect(jsonPath("$.estimate.estimatedTotal").value(258.00));
+    }
+
+    @Test
+    void estimate_returnsTheItemizedLinesAndTotal() throws Exception {
+        UUID roomId = UUID.randomUUID();
+        when(onlineBookingService.estimate(eq(roomId), eq(LocalDate.of(2030, 1, 10)), eq(LocalDate.of(2030, 1, 13)), any()))
+                .thenReturn(new com.creditcard.booking.controller.dto.PublicEstimateResponse(roomId, "106", "STANDARD",
+                        LocalDate.of(2030, 1, 10), LocalDate.of(2030, 1, 13), 3,
+                        new com.creditcard.booking.controller.dto.BillEstimate("USD", List.of(
+                                new com.creditcard.booking.controller.dto.BillResponse.Line("ROOM", "Room charge", new BigDecimal("417.00"), false),
+                                new com.creditcard.booking.controller.dto.BillResponse.Line("TAX_SALES", "Sales tax", new BigDecimal("25.52"), true)),
+                                new BigDecimal("425.34"), new BigDecimal("50.54"), new BigDecimal("475.88"))));
+
+        mockMvc.perform(get("/api/v1/public/estimate")
+                        .param("roomId", roomId.toString())
+                        .param("checkIn", "2030-01-10")
+                        .param("checkOut", "2030-01-13"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.roomNumber").value("106"))
+                .andExpect(jsonPath("$.nights").value(3))
+                .andExpect(jsonPath("$.estimate.lines[0].costCode").value("ROOM"))
+                .andExpect(jsonPath("$.estimate.lines[1].tax").value(true))
+                .andExpect(jsonPath("$.estimate.estimatedTotal").value(475.88));
+    }
+
+    @Test
+    void estimate_missingDates_returns400() throws Exception {
+        mockMvc.perform(get("/api/v1/public/estimate").param("roomId", UUID.randomUUID().toString()))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

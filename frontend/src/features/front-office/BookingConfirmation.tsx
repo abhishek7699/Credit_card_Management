@@ -1,5 +1,6 @@
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { formatMoney, nightsLabel } from './format';
+import { EstimateLines } from './EstimateLines';
 import type { OnlineBookingConfirmation } from './types';
 
 /** /booked/:bookingId, after a guest's booking is confirmed. The booking reference is in the
@@ -25,6 +26,7 @@ export default function BookingConfirmation() {
       </section>
 
       {details ? (
+        <>
         <dl className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-white p-4 text-sm">
           <dt className="text-slate-600">Room</dt>
           <dd>
@@ -36,9 +38,20 @@ export default function BookingConfirmation() {
           <dd>{details.checkOut}</dd>
           <dt className="text-slate-600">Stay</dt>
           <dd>{nightsLabel(details.nights)}</dd>
-          <dt className="text-slate-600">Total</dt>
-          <dd className="font-semibold">{formatMoney(details.total)}</dd>
+          {!details.estimate && (
+            <>
+              <dt className="text-slate-600">Total</dt>
+              <dd className="font-semibold">{formatMoney(details.total)}</dd>
+            </>
+          )}
         </dl>
+        {details.estimate && (
+          <section aria-label="Estimated bill" className="rounded-lg border border-slate-200 bg-white p-4">
+            <h2 className="mb-2 font-semibold">Estimated bill</h2>
+            <EstimateLines estimate={details.estimate} />
+          </section>
+        )}
+        </>
       ) : (
         <p className="text-slate-700">Keep your booking reference. The room details are not shown after a reload.</p>
       )}

@@ -64,7 +64,7 @@ import java.util.concurrent.TimeUnit;
 public class BookingService {
 
     private static final Logger log = LoggerFactory.getLogger(BookingService.class);
-    private static final String CURRENCY_CODE = "USD";
+    public static final String CURRENCY_CODE = "USD";
     private static final String IDEMPOTENCY_PREFIX = "booking:";
     /** Statuses that count as "paid" toward a booking's balance due (data-model.md's
      *  balance formula) — AUTHORIZED the normal way, or LATE_AUTHORIZED after a

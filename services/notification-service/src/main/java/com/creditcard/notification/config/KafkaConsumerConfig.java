@@ -1,5 +1,6 @@
 package com.creditcard.notification.config;
 
+import com.creditcard.notification.kafka.event.BookingConfirmedEvent;
 import com.creditcard.notification.kafka.event.FraudAlertEvent;
 import com.creditcard.notification.kafka.event.TransactionStatusEvent;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -69,6 +70,25 @@ public class KafkaConsumerConfig {
         ConcurrentKafkaListenerContainerFactory<String, FraudAlertEvent> factory =
                 new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(fraudAlertConsumerFactory);
+        factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL_IMMEDIATE);
+        factory.getContainerProperties().setObservationEnabled(true);
+        return factory;
+    }
+
+    @Bean
+    public ConsumerFactory<String, BookingConfirmedEvent> bookingConfirmedConsumerFactory(MeterRegistry meterRegistry) {
+        DefaultKafkaConsumerFactory<String, BookingConfirmedEvent> factory =
+                new DefaultKafkaConsumerFactory<>(consumerProps(BookingConfirmedEvent.class));
+        factory.addListener(new MicrometerConsumerListener<>(meterRegistry));
+        return factory;
+    }
+
+    @Bean
+    public ConcurrentKafkaListenerContainerFactory<String, BookingConfirmedEvent> bookingConfirmedContainerFactory(
+            ConsumerFactory<String, BookingConfirmedEvent> bookingConfirmedConsumerFactory) {
+        ConcurrentKafkaListenerContainerFactory<String, BookingConfirmedEvent> factory =
+                new ConcurrentKafkaListenerContainerFactory<>();
+        factory.setConsumerFactory(bookingConfirmedConsumerFactory);
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL_IMMEDIATE);
         factory.getContainerProperties().setObservationEnabled(true);
         return factory;

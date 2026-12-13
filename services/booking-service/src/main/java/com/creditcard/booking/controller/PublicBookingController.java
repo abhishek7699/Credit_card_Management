@@ -3,6 +3,7 @@ package com.creditcard.booking.controller;
 import com.creditcard.booking.controller.dto.PublicBookingRequest;
 import com.creditcard.booking.controller.dto.PublicAvailabilityResponse;
 import com.creditcard.booking.controller.dto.PublicBookingResponse;
+import com.creditcard.booking.controller.dto.PublicEstimateResponse;
 import com.creditcard.booking.service.OnlineBookingService;
 import com.creditcard.booking.service.RoomSearchFilter;
 import jakarta.validation.Valid;
@@ -18,9 +19,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.UUID;
 
 /**
- * Guest-facing routes. The gateway exposes exactly these two paths without a JWT, and
+ * Guest-facing routes. The gateway exposes exactly these three paths without a JWT, and
  * rate-limits them by client IP. Nothing else under /api/v1/public is routed.
  */
 @RestController
@@ -43,6 +45,15 @@ public class PublicBookingController {
             @RequestParam(required = false) BigDecimal maxPrice) {
         return onlineBookingService.search(checkIn, checkOut, LocalDate.now(),
                 new RoomSearchFilter(blankToNull(roomType), blankToNull(view), guests, maxPrice));
+    }
+
+    /** The itemized estimate for one room and dates: the same calculation as the checkout bill, without extras. */
+    @GetMapping("/estimate")
+    public PublicEstimateResponse estimate(
+            @RequestParam UUID roomId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate checkIn,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate checkOut) {
+        return onlineBookingService.estimate(roomId, checkIn, checkOut, LocalDate.now());
     }
 
     private static String blankToNull(String value) {

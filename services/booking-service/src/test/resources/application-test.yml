@@ -9,3 +9,7 @@ spring:
       # catch a schema/entity mismatch (e.g. the CockroachDB INT-vs-INT4 bug) --
       # ddl-auto: none would silently skip the exact check that caught it.
       ddl-auto: validate
+
+booking:
+  events:
+    enabled: false

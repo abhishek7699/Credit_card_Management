@@ -150,6 +150,20 @@ class SecurityConfigTest {
     }
 
     @Test
+    void noToken_publicEstimate_notUnauthorized() {
+        webClient.get().uri("/api/v1/public/estimate?roomId=00000000-0000-0000-0000-000000000000&checkIn=2026-11-01&checkOut=2026-11-03")
+                .exchange()
+                .expectStatus().isNotFound(); // permitted by security; no booking-service in this slice
+    }
+
+    @Test
+    void noToken_publicEstimate_wrongMethod_returns401() {
+        webClient.post().uri("/api/v1/public/estimate")
+                .exchange()
+                .expectStatus().isUnauthorized();
+    }
+
+    @Test
     void noToken_publicBookings_notUnauthorized() {
         webClient.post().uri("/api/v1/public/bookings")
                 .exchange()
