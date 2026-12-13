@@ -1479,8 +1479,14 @@ sys.exit(0 if e.get('status') == 'DIRTY' else 1)
     fail "Step 15 — Dashboard as FRONT_DESK: expected 403, got ${http_code}"
     return 1
   fi
+  # Sales and revenue are dated by when the payment was charged (today, UTC), not by the stay's planned
+  # dates, so they are read over a 3-day window around today. Guests are counted by stay dates, so
+  # guestCount is read over the stay itself.
+  local win_from win_to
+  win_from=$(python3 -c "import datetime as d; print(d.datetime.now(d.timezone.utc).date() - d.timedelta(days=1))")
+  win_to=$(python3 -c "import datetime as d; print(d.datetime.now(d.timezone.utc).date() + d.timedelta(days=1))")
   resp=$(curl -s -w '\n%{http_code}' \
-    "http://localhost:${GW_PORT}/api/v1/reports/dashboard?from=${check_in}&to=${check_out}" \
+    "http://localhost:${GW_PORT}/api/v1/reports/dashboard?from=${win_from}&to=${win_to}" \
     -H "Authorization: Bearer ${ADMIN_JWT}" 2>/dev/null)
   http_code=$(echo "$resp" | tail -1)
   body=$(echo "$resp" | sed '$d')
@@ -1492,16 +1498,30 @@ sys.exit(0 if e.get('status') == 'DIRTY' else 1)
 import sys, json
 from decimal import Decimal
 d = json.load(sys.stdin, parse_float=Decimal)
-ok = d['salesCount'] >= 1 and d['guestCount'] >= 1
+ok = d['salesCount'] >= 1
 ok = ok and d['revenueInclTax'] >= Decimal('${actual_balance}')           # this stay's bill is in there
 ok = ok and d['revenueInclTax'] == d['revenueExclTax'] + d['taxCollected']
 ok = ok and d['netSales'] == d['revenueExclTax'] - d['expenditure']
 ok = ok and d['taxCollected'] > 0 and len(d['daily']) == 3
 sys.exit(0 if ok else 1)
 " 2>/dev/null; then
-    pass "Step 15 — Dashboard: ADMIN 200 with this stay's bill in the totals; FRONT_DESK 403"
+    pass "Step 15 — Dashboard: ADMIN 200 with this stay's bill in the totals on the day it was charged; FRONT_DESK 403"
   else
-    fail "Step 15 — Dashboard figures are wrong: ${body}"
+    fail "Step 15 — Dashboard sales figures are wrong: ${body}"
+    return 1
+  fi
+  resp=$(curl -s -w '\n%{http_code}' \
+    "http://localhost:${GW_PORT}/api/v1/reports/dashboard?from=${check_in}&to=${check_out}" \
+    -H "Authorization: Bearer ${ADMIN_JWT}" 2>/dev/null)
+  body=$(echo "$resp" | sed '$d')
+  if echo "$body" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+sys.exit(0 if d['guestCount'] >= 1 else 1)
+" 2>/dev/null; then
+    pass "Step 15 — Dashboard: the stay's dates count at least one guest"
+  else
+    fail "Step 15 — Dashboard guest count is wrong for the stay dates: ${body}"
   fi
 }
 
