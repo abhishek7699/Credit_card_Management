@@ -2,6 +2,7 @@ package com.creditcard.notification.service;
 
 import com.creditcard.notification.domain.CardholderContact;
 import com.creditcard.notification.domain.NotificationRecord;
+import com.creditcard.notification.kafka.event.BookingConfirmedEvent;
 import com.creditcard.notification.kafka.event.FraudAlertEvent;
 import com.creditcard.notification.kafka.event.TransactionStatusEvent;
 import com.creditcard.notification.repository.CardholderContactRepository;
@@ -134,6 +135,73 @@ public class NotificationService {
 
         recordRepo.saveAll(records);
         dispatchFraudRecords(records, contact, subject, event.getTriggeredRuleTypes(), last4, event.getAlertId());
+    }
+
+    /**
+     * Emails the guest the estimated bill for a confirmed online booking. The recipient is the address on the
+     * event (no cardholder contact is involved), only the EMAIL channel is used, and a repeated event is
+     * skipped. Only the masked address is stored.
+     */
+    @Transactional
+    public void processBookingConfirmedEvent(BookingConfirmedEvent event) {
+        BookingConfirmedEvent.Payload payload = event.payload();
+        if (event.eventId() == null || payload == null || payload.bookingId() == null
+                || payload.guestEmail() == null || payload.guestEmail().isBlank()) {
+            log.warn("Discarding booking event with no eventId, payload, bookingId or guest email");
+            return;
+        }
+
+        String key = "notif:BookingConfirmed:" + event.eventId();
+        if (processedEventRepo.insertIfAbsent(key) == 0) {
+            log.debug("Duplicate booking event, skipping: {}", key);
+            return;
+        }
+
+        boolean hasEmailChannel = gateways.stream()
+                .anyMatch(g -> g.channel() == NotificationChannelGateway.NotificationChannel.EMAIL);
+        if (!hasEmailChannel) {
+            log.warn("No email channel configured, skipping booking confirmation");
+            return;
+        }
+
+        String subject = buildBookingConfirmedSubject(payload);
+        String body = buildBookingConfirmedBody(payload);
+        NotificationRecord record = new NotificationRecord();
+        record.setEventId(event.eventId());
+        record.setEventType("BookingConfirmed");
+        record.setChannel(NotificationChannelGateway.NotificationChannel.EMAIL.name());
+        record.setRecipientMasked(maskEmail(payload.guestEmail()));
+        record.setContent(body);
+        recordRepo.saveAll(List.of(record));
+        dispatchSingle(record, payload.guestEmail(), subject, body);
+    }
+
+    public static String buildBookingConfirmedSubject(BookingConfirmedEvent.Payload payload) {
+        return "Booking confirmed: room " + payload.roomNumber() + ", " + payload.checkIn() + " to " + payload.checkOut();
+    }
+
+    /** Each estimate line as the guest saw it (cost code, description, amount), then the estimated total. */
+    public static String buildBookingConfirmedBody(BookingConfirmedEvent.Payload payload) {
+        String currency = payload.currency() == null ? "" : " " + payload.currency();
+        StringBuilder body = new StringBuilder();
+        body.append("Hello ").append(payload.guestName()).append(",\n\n")
+            .append("Your booking is confirmed. Booking reference: ").append(payload.bookingId()).append("\n\n")
+            .append("Room ").append(payload.roomNumber()).append(" (").append(payload.roomType()).append(")\n")
+            .append("Check-in: ").append(payload.checkIn()).append("\n")
+            .append("Check-out: ").append(payload.checkOut()).append("\n")
+            .append("Nights: ").append(payload.nights()).append("\n\n")
+            .append("Estimated bill\n");
+        if (payload.lines() != null) {
+            for (BookingConfirmedEvent.Line line : payload.lines()) {
+                body.append("  ").append(line.costCode()).append("  ").append(line.description())
+                    .append("  ").append(line.amount().toPlainString()).append(currency).append("\n");
+            }
+        }
+        body.append("Estimated total: ").append(payload.estimatedTotal() == null ? "" : payload.estimatedTotal().toPlainString())
+            .append(currency).append("\n\n")
+            .append("Nothing is charged now: you pay at checkout. Extras such as room service or the minibar ")
+            .append("are added at checkout, with sales tax.\n");
+        return body.toString();
     }
 
     private List<NotificationRecord> buildPendingRecords(String eventId, String eventType,

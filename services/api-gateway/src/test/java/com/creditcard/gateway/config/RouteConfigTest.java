@@ -128,6 +128,6 @@ class RouteConfigTest {
     @Test
     void publicAvailabilityAndBookingRoutesExist() {
         List<String> ids = allRoutes().stream().map(Route::getId).toList();
-        assertThat(ids).contains("public-availability", "public-booking");
+        assertThat(ids).contains("public-availability", "public-estimate", "public-booking");
     }
 }

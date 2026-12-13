@@ -328,6 +328,22 @@ public class RouteConfig {
                                         .setFallbackUri("forward:/fallback/booking")))
                         .uri(bookingServiceUrl))
 
+                // ── Guest front office: price estimate (GET, no JWT) ───────────────────
+                // SecurityConfig permits this exact path without a token. Same public limiter and
+                // breaker as availability; booking-service works the estimate out with the checkout
+                // bill's own calculation.
+                .route("public-estimate", r -> r
+                        .path("/api/v1/public/estimate")
+                        .and().method(HttpMethod.GET)
+                        .filters(f -> f
+                                .requestRateLimiter(c -> c
+                                        .setRateLimiter(publicRateLimiter)
+                                        .setKeyResolver(keyResolver))
+                                .circuitBreaker(c -> c
+                                        .setName("booking-service-cb")
+                                        .setFallbackUri("forward:/fallback/booking")))
+                        .uri(bookingServiceUrl))
+
                 // ── Guest front office: create booking (POST, no JWT) — layer 2d ──────
                 // Same breaker as the staff booking submit (its backend latency includes
                 // the 5 s gRPC deadline, so it gets the longer timeout), and the same

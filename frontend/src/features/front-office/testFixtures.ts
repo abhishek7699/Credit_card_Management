@@ -1,4 +1,4 @@
-import type { AvailabilityResponse, OfferRoom, RoomFacets } from './types';
+import type { AvailabilityResponse, BillEstimate, OfferRoom, RoomFacets } from './types';
 
 /** Test data in the shape the server sends. */
 export function makeRoom(overrides: Partial<OfferRoom> = {}): OfferRoom {
@@ -46,6 +46,24 @@ export function makeAvailability(rooms: OfferRoom[], overrides: Partial<Availabi
     rooms,
     totalAvailable: rooms.length,
     facets: makeFacets(),
+    ...overrides,
+  };
+}
+
+/** An estimate as the server returns it for room 101-style pricing (129.00 x 2 nights): the figures are the
+ *  server's, copied here, never computed by the app. */
+export function makeEstimate(overrides: Partial<BillEstimate> = {}): BillEstimate {
+  return {
+    currency: 'USD',
+    lines: [
+      { costCode: 'ROOM', description: 'Room charge', amount: 258, tax: false },
+      { costCode: 'SVC', description: 'Service fee', amount: 5.16, tax: false },
+      { costCode: 'TAX_SALES', description: 'Sales tax', amount: 15.79, tax: true },
+      { costCode: 'TAX_OCC', description: 'Occupancy tax', amount: 15.48, tax: true },
+    ],
+    subtotal: 263.16,
+    totalTax: 31.27,
+    estimatedTotal: 294.43,
     ...overrides,
   };
 }

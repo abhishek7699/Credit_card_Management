@@ -1,18 +1,33 @@
 import { formatMoney, nightsLabel } from './format';
 import { formatStayDate, roomTypeLabel } from './labels';
 import { Icon } from './icons';
-import type { OfferRoom } from './types';
+import { EstimateLines } from './EstimateLines';
+import type { BillEstimate, OfferRoom } from './types';
 
 interface BookingSummaryProps {
   room: OfferRoom;
   checkIn: string;
   checkOut: string;
   nights: number;
+  /** The server's estimated bill for this room and these dates; absent while it loads or if it failed. */
+  estimate?: BillEstimate | undefined;
+  estimateLoading?: boolean;
+  estimateError?: string | null;
   onChangeRoom: () => void;
 }
 
-/** The price breakdown for the chosen room. Every number is the server's: nightly rate, and the total it computed. */
-export function BookingSummary({ room, checkIn, checkOut, nights, onChangeRoom }: BookingSummaryProps) {
+/** The price breakdown for the chosen room. Every number is the server's: the nightly rate and the itemized
+ *  estimate it computed (room, service fee, taxes, estimated total). */
+export function BookingSummary({
+  room,
+  checkIn,
+  checkOut,
+  nights,
+  estimate,
+  estimateLoading = false,
+  estimateError = null,
+  onChangeRoom,
+}: BookingSummaryProps) {
   const photo = room.photos[0];
   return (
     <aside aria-label="Booking summary" className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -41,13 +56,18 @@ export function BookingSummary({ room, checkIn, checkOut, nights, onChangeRoom }
             <dt className="text-slate-700">Rate</dt>
             <dd className="font-medium">{formatMoney(room.nightlyRate)} per night</dd>
           </div>
-          <div className="flex justify-between gap-2 border-t border-slate-200 pt-2 text-base">
-            <dt className="font-semibold">Total</dt>
-            <dd data-testid="summary-total" className="font-bold">
-              {formatMoney(room.total)}
-            </dd>
-          </div>
         </dl>
+        {estimate ? (
+          <EstimateLines estimate={estimate} />
+        ) : estimateError ? (
+          <p role="alert" className="text-sm text-red-700">
+            {estimateError}
+          </p>
+        ) : (
+          <p role="status" aria-busy={estimateLoading} className="text-sm text-slate-700">
+            Working out your estimate…
+          </p>
+        )}
         <ul className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-800">
           <li className="flex gap-2">
             <Icon name="CARD" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />

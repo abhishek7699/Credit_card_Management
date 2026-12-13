@@ -78,6 +78,34 @@ export interface OnlineBookingRequest {
   card: GuestCard;
 }
 
+/** One line of the estimated bill, exactly as the server worked it out: cost code, description, amount. */
+export interface EstimateLine {
+  costCode: string;
+  description: string;
+  amount: number;
+  tax: boolean;
+}
+
+/** The server's estimate of what checkout will charge for the room (extras are added at checkout).
+ *  The same calculation as the checkout bill; nothing here is added up by the app. */
+export interface BillEstimate {
+  currency: string;
+  lines: EstimateLine[];
+  subtotal: number;
+  totalTax: number;
+  estimatedTotal: number;
+}
+
+export interface EstimateResponse {
+  roomId: string;
+  roomNumber: string;
+  roomType: string;
+  checkIn: string;
+  checkOut: string;
+  nights: number;
+  estimate: BillEstimate;
+}
+
 export interface OnlineBookingConfirmation {
   bookingId: string;
   status: string;
@@ -88,4 +116,5 @@ export interface OnlineBookingConfirmation {
   nights: number;
   total: number;
   payAtCheckout: boolean;
+  estimate: BillEstimate;
 }

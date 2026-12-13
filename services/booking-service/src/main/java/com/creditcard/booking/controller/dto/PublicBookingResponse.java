@@ -7,7 +7,8 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 /** The guest's confirmation. {@code bookingId} is the booking reference. Nothing is
- *  charged at this point: {@code payAtCheckout} is always true for an online booking. */
+ *  charged at this point: {@code payAtCheckout} is always true for an online booking.
+ *  {@code estimate} is the itemized estimate (room, service fee, taxes) of what checkout will charge. */
 public record PublicBookingResponse(
         UUID bookingId,
         BookingStatus status,
@@ -17,6 +18,7 @@ public record PublicBookingResponse(
         LocalDate checkOut,
         long nights,
         BigDecimal total,
-        boolean payAtCheckout
+        boolean payAtCheckout,
+        BillEstimate estimate
 ) {
 }

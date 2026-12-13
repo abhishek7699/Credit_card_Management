@@ -1,6 +1,9 @@
 package com.creditcard.booking.service;
 
 import com.creditcard.booking.controller.dto.CardDetails;
+import com.creditcard.booking.controller.dto.PublicEstimateResponse;
+import com.creditcard.booking.kafka.event.BookingConfirmedEvent;
+import org.mockito.ArgumentCaptor;
 import com.creditcard.booking.controller.dto.PublicBookingRequest;
 import com.creditcard.booking.exception.CardNotVerifiedException;
 import com.creditcard.booking.exception.CardValidationUnavailableException;
@@ -49,13 +52,16 @@ class OnlineBookingServiceTest {
     private RoomRepository roomRepository;
     @Mock
     private CardValidationService cardValidationService;
+    @Mock
+    private com.creditcard.booking.kafka.BookingEventPublisher eventPublisher;
 
     private OnlineBookingService service;
 
     @BeforeEach
     void setUp() {
         service = new OnlineBookingService(roomAvailabilityService, bookingService, roomRepository,
-                new OnlineBookingPolicy(14, 365), new GuestIdentityPolicy(18), cardValidationService);
+                new OnlineBookingPolicy(14, 365), new GuestIdentityPolicy(18), cardValidationService,
+                new BillCalculator(new BillingProperties()), eventPublisher);
         // Any room the tests do not stub sleeps 2, which is what request() asks for.
         lenient().when(roomRepository.findById(any()))
                 .thenReturn(Optional.of(room(UUID.randomUUID(), "199", "STANDARD", "100.00", List.of())));
@@ -232,6 +238,109 @@ class OnlineBookingServiceTest {
         assertThat(response.nights()).isEqualTo(2);
         assertThat(response.total()).isEqualByComparingTo("258.00");
         assertThat(response.payAtCheckout()).isTrue();
+    }
+
+    /** Room 106 at 139.00 for 3 nights, as the guest pages show it. */
+    @Test
+    void estimate_room106ThreeNights_itemizesRoomServiceFeeAndBothTaxes() {
+        UUID roomId = UUID.randomUUID();
+        when(roomRepository.findById(roomId)).thenReturn(Optional.of(room(roomId, "106", "STANDARD", "139.00", List.of())));
+
+        PublicEstimateResponse response = service.estimate(roomId, TODAY.plusDays(10), TODAY.plusDays(13), TODAY);
+
+        assertThat(response.roomNumber()).isEqualTo("106");
+        assertThat(response.nights()).isEqualTo(3);
+        var estimate = response.estimate();
+        assertThat(estimate.currency()).isEqualTo("USD");
+        assertThat(estimate.lines()).extracting(l -> l.costCode(), l -> l.amount())
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("ROOM", new BigDecimal("417.00")),
+                        org.assertj.core.groups.Tuple.tuple("SVC", new BigDecimal("8.34")),
+                        org.assertj.core.groups.Tuple.tuple("TAX_SALES", new BigDecimal("25.52")),   // 6% of 425.34 = 25.5204
+                        org.assertj.core.groups.Tuple.tuple("TAX_OCC", new BigDecimal("25.02")));    // 6% of 417.00
+        assertThat(estimate.lines()).extracting(l -> l.tax()).containsExactly(false, false, true, true);
+        assertThat(estimate.subtotal()).isEqualTo(new BigDecimal("425.34"));
+        assertThat(estimate.totalTax()).isEqualTo(new BigDecimal("50.54"));
+        assertThat(estimate.estimatedTotal()).isEqualTo(new BigDecimal("475.88"));
+    }
+
+    @Test
+    void estimate_unknownRoom_isNotFound() {
+        UUID roomId = UUID.randomUUID();
+        when(roomRepository.findById(roomId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.estimate(roomId, TODAY.plusDays(1), TODAY.plusDays(2), TODAY))
+                .isInstanceOf(RoomNotFoundException.class);
+    }
+
+    @Test
+    void estimate_datesOutsideTheOnlineRules_areRejected() {
+        assertThatThrownBy(() -> service.estimate(UUID.randomUUID(), TODAY.minusDays(1), TODAY.plusDays(1), TODAY))
+                .isInstanceOf(BookingWindowException.class);
+        assertThatThrownBy(() -> service.estimate(UUID.randomUUID(), TODAY.plusDays(1), TODAY.plusDays(30), TODAY))
+                .isInstanceOf(BookingWindowException.class);
+    }
+
+    private Booking confirmedBooking(UUID roomId, String email) {
+        Booking booking = new Booking();
+        ReflectionTestUtils.setField(booking, "id", UUID.randomUUID());
+        booking.setRoomId(roomId);
+        booking.setFirstName("Jane");
+        booking.setLastName("Doe");
+        booking.setGuestEmail(email);
+        booking.setStatus(BookingStatus.CONFIRMED);
+        booking.setCheckIn(TODAY.plusDays(10));
+        booking.setCheckOut(TODAY.plusDays(13));
+        booking.setRoomChargeAmount(new BigDecimal("417.00"));
+        return booking;
+    }
+
+    @Test
+    void book_returnsTheEstimateAndAsksForAConfirmationEmail_whenTheGuestGaveAnAddress() {
+        UUID roomId = UUID.randomUUID();
+        PublicBookingRequest request = request(roomId, TODAY.plusDays(10), TODAY.plusDays(13));
+        when(cardValidationService.validate(CARD)).thenReturn(MATCHED);
+        Booking booking = confirmedBooking(roomId, " jane@example.com ");
+        when(bookingService.createConfirmedBookingWithSource(request.toBookingRequest(), BookingSource.ONLINE, MATCHED))
+                .thenReturn(booking);
+        when(roomRepository.findById(roomId)).thenReturn(Optional.of(room(roomId, "106", "STANDARD", "139.00", List.of())));
+
+        PublicBookingResponse response = service.book(request, TODAY);
+
+        assertThat(response.estimate().estimatedTotal()).isEqualTo(new BigDecimal("475.88"));
+        assertThat(response.estimate().lines()).extracting(l -> l.costCode())
+                .containsExactly("ROOM", "SVC", "TAX_SALES", "TAX_OCC");
+        ArgumentCaptor<BookingConfirmedEvent> sent = ArgumentCaptor.forClass(BookingConfirmedEvent.class);
+        verify(eventPublisher).publish(sent.capture());
+        BookingConfirmedEvent event = sent.getValue();
+        assertThat(event.eventType()).isEqualTo("BookingConfirmed");
+        assertThat(event.payload().bookingId()).isEqualTo(booking.getId().toString());
+        assertThat(event.payload().guestEmail()).isEqualTo("jane@example.com");
+        assertThat(event.payload().guestName()).isEqualTo("Jane Doe");
+        assertThat(event.payload().roomNumber()).isEqualTo("106");
+        assertThat(event.payload().nights()).isEqualTo(3);
+        assertThat(event.payload().lines()).extracting(l -> l.costCode(), l -> l.amount())
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("ROOM", new BigDecimal("417.00")),
+                        org.assertj.core.groups.Tuple.tuple("SVC", new BigDecimal("8.34")),
+                        org.assertj.core.groups.Tuple.tuple("TAX_SALES", new BigDecimal("25.52")),
+                        org.assertj.core.groups.Tuple.tuple("TAX_OCC", new BigDecimal("25.02")));
+        assertThat(event.payload().estimatedTotal()).isEqualTo(new BigDecimal("475.88"));
+    }
+
+    @Test
+    void book_withNoEmail_returnsTheEstimateButSendsNoEmailEvent() {
+        UUID roomId = UUID.randomUUID();
+        PublicBookingRequest request = request(roomId, TODAY.plusDays(10), TODAY.plusDays(13));
+        when(cardValidationService.validate(CARD)).thenReturn(MATCHED);
+        when(bookingService.createConfirmedBookingWithSource(request.toBookingRequest(), BookingSource.ONLINE, MATCHED))
+                .thenReturn(confirmedBooking(roomId, "  "));
+        when(roomRepository.findById(roomId)).thenReturn(Optional.of(room(roomId, "106", "STANDARD", "139.00", List.of())));
+
+        PublicBookingResponse response = service.book(request, TODAY);
+
+        assertThat(response.estimate().estimatedTotal()).isEqualTo(new BigDecimal("475.88"));
+        verify(eventPublisher, never()).publish(any());
     }
 
     @Test

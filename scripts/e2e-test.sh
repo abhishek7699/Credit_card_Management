@@ -1611,6 +1611,47 @@ step16_online_booking_and_staff_guard() {
     return 1
   fi
 
+  # The itemized estimate: the public estimate route (no token), the booking's own response and the checkout
+  # bill all come from the one calculation, so they agree. A guest's stay of 1 night here has no extras.
+  local booked_total booked_codes est_total est_codes
+  booked_total=$(echo "$body" | python3 -c "import sys,json; print(json.load(sys.stdin)['estimate']['estimatedTotal'])" 2>/dev/null || echo "")
+  booked_codes=$(echo "$body" | python3 -c "import sys,json; print(','.join(l['costCode'] for l in json.load(sys.stdin)['estimate']['lines']))" 2>/dev/null || echo "")
+  resp=$(curl -s -w '\n%{http_code}' \
+    "http://localhost:${GW_PORT}/api/v1/public/estimate?roomId=${room_id}&checkIn=${check_in}&checkOut=${check_out}" 2>/dev/null)
+  http_code=$(echo "$resp" | tail -1)
+  body=$(echo "$resp" | sed '$d')
+  if [[ "$http_code" != "200" ]]; then
+    fail "Step 16 — Public estimate without a token: expected 200, got ${http_code}. Body: ${body}"
+    return 1
+  fi
+  est_total=$(echo "$body" | python3 -c "import sys,json; print(json.load(sys.stdin)['estimate']['estimatedTotal'])" 2>/dev/null || echo "")
+  est_codes=$(echo "$body" | python3 -c "import sys,json; print(','.join(l['costCode'] for l in json.load(sys.stdin)['estimate']['lines']))" 2>/dev/null || echo "")
+  if [[ -n "$est_total" && "$est_total" == "$booked_total" && "$est_codes" == "ROOM,SVC,TAX_SALES,TAX_OCC" && "$est_codes" == "$booked_codes" ]]; then
+    pass "Step 16 — Estimate (no token) lists ${est_codes} and matches the booking response: total ${est_total}"
+  else
+    fail "Step 16 — Estimate mismatch: estimate route ${est_codes} ${est_total}, booking response ${booked_codes} ${booked_total}"
+    return 1
+  fi
+
+  # The confirmation email (notification-service, via booking.confirmed) lists the same lines and total.
+  local max=30 interval=2 elapsed=0 mail_count=0
+  while [[ $elapsed -lt $max ]]; do
+    mail_count=$(run_cockroach_sql \
+      "SELECT count(*) FROM notification_service.notification_records WHERE event_type = 'BookingConfirmed' AND content LIKE '%${booking_id}%' AND content LIKE '%TAX_SALES%' AND content LIKE '%Estimated total: ${est_total}%';" \
+      2>/dev/null | tail -1 | tr -d '[:space:]')
+    if [[ "${mail_count:-0}" =~ ^[0-9]+$ && "${mail_count}" -ge 1 ]]; then
+      break
+    fi
+    sleep "$interval"
+    elapsed=$((elapsed + interval))
+  done
+  if [[ "${mail_count:-0}" =~ ^[0-9]+$ && "${mail_count}" -ge 1 ]]; then
+    pass "Step 16 — Confirmation email recorded (notification_service.notification_records) with the estimated lines and total ${est_total}"
+  else
+    fail "Step 16 — No BookingConfirmed email record for booking ${booking_id} with total ${est_total} after ${max}s"
+    return 1
+  fi
+
   # The board, read by staff, shows the booking as ONLINE on that room.
   resp=$(curl -s -w '\n%{http_code}' "http://localhost:${GW_PORT}/api/v1/rooms/board" \
     -H "Authorization: Bearer ${FRONT_DESK_JWT}" 2>/dev/null)

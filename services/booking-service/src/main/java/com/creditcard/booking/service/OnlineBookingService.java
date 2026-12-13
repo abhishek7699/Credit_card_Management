@@ -1,8 +1,10 @@
 package com.creditcard.booking.service;
 
+import com.creditcard.booking.controller.dto.BillEstimate;
 import com.creditcard.booking.controller.dto.PublicAvailabilityResponse;
 import com.creditcard.booking.controller.dto.PublicBookingRequest;
 import com.creditcard.booking.controller.dto.PublicBookingResponse;
+import com.creditcard.booking.controller.dto.PublicEstimateResponse;
 import com.creditcard.booking.controller.dto.PublicRoomFacets;
 import com.creditcard.booking.controller.dto.PublicRoomOffer;
 import com.creditcard.booking.controller.dto.PublicRoomPhoto;
@@ -11,14 +13,18 @@ import com.creditcard.booking.domain.BookingSource;
 import com.creditcard.booking.domain.Room;
 import com.creditcard.booking.exception.BookingWindowException;
 import com.creditcard.booking.exception.RoomNotFoundException;
+import com.creditcard.booking.kafka.BookingEventPublisher;
+import com.creditcard.booking.kafka.event.BookingConfirmedEvent;
 import com.creditcard.booking.repository.RoomRepository;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Guest-facing search and booking. Every rule and price is decided here, on the
@@ -35,19 +41,25 @@ public class OnlineBookingService {
     private final OnlineBookingPolicy policy;
     private final GuestIdentityPolicy guestIdentityPolicy;
     private final CardValidationService cardValidationService;
+    private final BillCalculator billCalculator;
+    private final BookingEventPublisher eventPublisher;
 
     public OnlineBookingService(RoomAvailabilityService roomAvailabilityService,
                                 BookingService bookingService,
                                 RoomRepository roomRepository,
                                 OnlineBookingPolicy policy,
                                 GuestIdentityPolicy guestIdentityPolicy,
-                                CardValidationService cardValidationService) {
+                                CardValidationService cardValidationService,
+                                BillCalculator billCalculator,
+                                BookingEventPublisher eventPublisher) {
         this.roomAvailabilityService = roomAvailabilityService;
         this.bookingService = bookingService;
         this.roomRepository = roomRepository;
         this.policy = policy;
         this.guestIdentityPolicy = guestIdentityPolicy;
         this.cardValidationService = cardValidationService;
+        this.billCalculator = billCalculator;
+        this.eventPublisher = eventPublisher;
     }
 
     /** Display order for amenities, so every room lists them the same way. */
@@ -76,6 +88,24 @@ public class OnlineBookingService {
         return search(checkIn, checkOut, today, RoomSearchFilter.NONE);
     }
 
+    /**
+     * The estimated bill for one room and date range: room charge (nightly rate x nights) run through the
+     * same {@link BillCalculator} the checkout bill uses, with no extras. Works out price only; whether the
+     * room is free is {@link #search}'s job, and the booking itself still checks it.
+     */
+    public PublicEstimateResponse estimate(UUID roomId, LocalDate checkIn, LocalDate checkOut, LocalDate today) {
+        policy.validate(checkIn, checkOut, today);
+        Room room = roomRepository.findById(roomId).orElseThrow(() -> new RoomNotFoundException(roomId));
+        long nights = nights(checkIn, checkOut);
+        BigDecimal roomCharge = room.getNightlyRate().multiply(BigDecimal.valueOf(nights));
+        return new PublicEstimateResponse(room.getId(), room.getRoomNumber(), room.getRoomType(), checkIn, checkOut,
+                nights, estimateOf(roomCharge));
+    }
+
+    private BillEstimate estimateOf(BigDecimal roomCharge) {
+        return BillEstimate.of(billCalculator.calculate(roomCharge, List.of()), BookingService.CURRENCY_CODE);
+    }
+
     private static PublicRoomFacets facets(List<Room> free) {
         List<String> types = free.stream().map(Room::getRoomType).distinct().sorted().toList();
         List<String> views = free.stream().map(Room::getRoomView).distinct().sorted().toList();
@@ -99,7 +129,8 @@ public class OnlineBookingService {
                 request.toBookingRequest(), BookingSource.ONLINE, cardCheck);
         Room room = roomRepository.findById(booking.getRoomId())
                 .orElseThrow(() -> new RoomNotFoundException(booking.getRoomId()));
-        return new PublicBookingResponse(
+        BillEstimate estimate = estimateOf(booking.getRoomChargeAmount());
+        PublicBookingResponse response = new PublicBookingResponse(
                 booking.getId(),
                 booking.getStatus(),
                 room.getRoomNumber(),
@@ -108,7 +139,27 @@ public class OnlineBookingService {
                 booking.getCheckOut(),
                 nights(booking.getCheckIn(), booking.getCheckOut()),
                 booking.getRoomChargeAmount(),
-                true);
+                true,
+                estimate);
+        publishConfirmation(booking, room, response);
+        return response;
+    }
+
+    /** Tells notification-service to email the guest, when they gave an address. The booking is already committed. */
+    private void publishConfirmation(Booking booking, Room room, PublicBookingResponse response) {
+        String email = booking.getGuestEmail();
+        if (email == null || email.isBlank()) {
+            return;
+        }
+        BillEstimate estimate = response.estimate();
+        List<BookingConfirmedEvent.Line> lines = estimate.lines().stream()
+                .map(l -> new BookingConfirmedEvent.Line(l.costCode(), l.description(), l.amount()))
+                .toList();
+        eventPublisher.publish(BookingConfirmedEvent.of(new BookingConfirmedEvent.Payload(
+                booking.getId().toString(), email.trim(), booking.getFirstName() + " " + booking.getLastName(),
+                room.getRoomNumber(), room.getRoomType(), booking.getCheckIn().toString(),
+                booking.getCheckOut().toString(), response.nights(), estimate.currency(), lines,
+                estimate.subtotal(), estimate.totalTax(), estimate.estimatedTotal()), Instant.now()));
     }
 
     /** A room sleeps at most {@code maxGuests} people in total; refused before the card is checked. */

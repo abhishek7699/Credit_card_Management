@@ -1,6 +1,7 @@
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
 import type {
   AvailabilityResponse,
+  EstimateResponse,
   OnlineBookingConfirmation,
   OnlineBookingRequest,
 } from '../features/front-office/types';
@@ -12,6 +13,12 @@ export interface AvailabilityArgs {
   view?: string;
   guests?: number | null;
   maxPrice?: number | null;
+}
+
+export interface EstimateArgs {
+  roomId: string;
+  checkIn: string;
+  checkOut: string;
 }
 
 /**
@@ -39,6 +46,12 @@ export const publicApi = createApi({
         },
       }),
     }),
+    getEstimate: build.query<EstimateResponse, EstimateArgs>({
+      query: ({ roomId, checkIn, checkOut }) => ({
+        url: '/api/v1/public/estimate',
+        params: { roomId, checkIn, checkOut },
+      }),
+    }),
     createOnlineBooking: build.mutation<OnlineBookingConfirmation, OnlineBookingRequest>({
       query: (body) => ({
         url: '/api/v1/public/bookings',
@@ -49,4 +62,4 @@ export const publicApi = createApi({
   }),
 });
 
-export const { useGetAvailabilityQuery, useCreateOnlineBookingMutation } = publicApi;
+export const { useGetAvailabilityQuery, useGetEstimateQuery, useCreateOnlineBookingMutation } = publicApi;

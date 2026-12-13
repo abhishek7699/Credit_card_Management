@@ -33,6 +33,27 @@ async function mockApi(page: Page, options: { status?: number; error?: string; d
     );
     return route.fulfill({ json: { ...FIXTURE, rooms, totalAvailable: options.empty ? 0 : FIXTURE.totalAvailable } });
   });
+  // The server's estimate for room 204 over 3 nights (199.00 a night), copied from a real response.
+  const estimate = {
+    currency: 'USD',
+    lines: [
+      { costCode: 'ROOM', description: 'Room charge', amount: 597.0, tax: false },
+      { costCode: 'SVC', description: 'Service fee', amount: 11.94, tax: false },
+      { costCode: 'TAX_SALES', description: 'Sales tax', amount: 36.54, tax: true },
+      { costCode: 'TAX_OCC', description: 'Occupancy tax', amount: 35.82, tax: true },
+    ],
+    subtotal: 608.94,
+    totalTax: 72.36,
+    estimatedTotal: 681.3,
+  };
+  await page.route('**/api/v1/public/estimate*', (route) =>
+    route.fulfill({
+      json: {
+        roomId: 'c0bc82ec-33af-47e0-8128-c174b5ac362b', roomNumber: '204', roomType: 'DELUXE',
+        checkIn: '2027-03-01', checkOut: '2027-03-04', nights: 3, estimate,
+      },
+    }),
+  );
   await page.route('**/api/v1/public/bookings', (route) =>
     route.fulfill({
       status: 201,
@@ -46,6 +67,7 @@ async function mockApi(page: Page, options: { status?: number; error?: string; d
         nights: 3,
         total: 597,
         payAtCheckout: true,
+        estimate,
       },
     }),
   );

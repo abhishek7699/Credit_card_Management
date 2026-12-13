@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { skipToken } from '@reduxjs/toolkit/query';
-import { useCreateOnlineBookingMutation, useGetAvailabilityQuery } from '../../store/publicApi';
+import { useCreateOnlineBookingMutation, useGetAvailabilityQuery, useGetEstimateQuery } from '../../store/publicApi';
 import { AvailableRooms } from './AvailableRooms';
 import { BookingSummary } from './BookingSummary';
 import { FilterBar } from './FilterBar';
@@ -31,6 +31,10 @@ export default function FrontOffice() {
   const [detail, setDetail] = useState<OfferRoom | null>(null);
 
   const availability = useGetAvailabilityQuery(searched ? { ...searched, ...filters } : skipToken);
+  // The itemized estimate for the chosen room and dates, worked out by the server (same calculation as checkout).
+  const estimate = useGetEstimateQuery(
+    selected && searched ? { roomId: selected.roomId, ...searched } : skipToken,
+  );
   const [createBooking, booking] = useCreateOnlineBookingMutation();
 
   // `data` keeps the last *successful* search after a failed one, so it would show rooms priced for
@@ -147,6 +151,9 @@ export default function FrontOffice() {
                 checkIn={searched.checkIn}
                 checkOut={searched.checkOut}
                 nights={offers.nights}
+                estimate={estimate.currentData?.estimate}
+                estimateLoading={estimate.isFetching}
+                estimateError={estimate.error ? errorMessage(estimate.error) : null}
                 onChangeRoom={() => setSelected(null)}
               />
             </div>

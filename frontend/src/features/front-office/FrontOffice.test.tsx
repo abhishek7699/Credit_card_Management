@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { Provider } from 'react-redux';
@@ -9,7 +9,7 @@ import { publicApi } from '../../store/publicApi';
 import { store } from '../../store';
 import BookingConfirmation from './BookingConfirmation';
 import FrontOffice from './FrontOffice';
-import { makeAvailability, makeRoom } from './testFixtures';
+import { makeAvailability, makeEstimate, makeRoom } from './testFixtures';
 import type { OfferRoom } from './types';
 
 function renderFrontOffice() {
@@ -52,6 +52,14 @@ function setDates(checkIn: string, checkOut: string) {
 
 beforeEach(() => {
   store.dispatch(publicApi.util.resetApiState());
+  // The server's itemized estimate for the chosen room and dates, for every test that opens the booking form.
+  server.use(
+    http.get('*/api/v1/public/estimate', () =>
+      HttpResponse.json({
+        roomId: 'room-101', roomNumber: '101', roomType: 'STANDARD', checkIn: '2030-01-10', checkOut: '2030-01-12',
+        nights: 2, estimate: makeEstimate(),
+      })),
+  );
 });
 
 afterEach(() => {
@@ -76,6 +84,47 @@ test('searching shows each free room with its nightly rate, total and amenities'
   expect(offer).toHaveTextContent('Total for 2 nights: $258.00');
   expect(offer).toHaveTextContent('Wi-Fi');
   expect(offer).toHaveTextContent('Queen bed');
+});
+
+test('choosing a room shows the server estimate: each line, the estimated total and the extras note', async () => {
+  let asked: URL | null = null;
+  server.use(
+    availabilityWith([ROOM_101]),
+    http.get('*/api/v1/public/estimate', ({ request }) => {
+      asked = new URL(request.url);
+      return HttpResponse.json({
+        roomId: 'room-101', roomNumber: '101', roomType: 'STANDARD', checkIn: '2030-01-10', checkOut: '2030-01-12',
+        nights: 2, estimate: makeEstimate(),
+      });
+    }),
+  );
+  renderFrontOffice();
+  setDates('2030-01-10', '2030-01-12');
+  await userEvent.click(screen.getByRole('button', { name: 'Search rooms' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Book room 101' }));
+
+  const summary = screen.getByRole('complementary', { name: 'Booking summary' });
+  expect(await screen.findByTestId('estimate-total')).toHaveTextContent('$294.43');
+  expect(summary).toHaveTextContent('TAX_SALES Sales tax$15.79');
+  expect(summary).toHaveTextContent(/extras such as room service or the minibar are added at checkout/i);
+  expect(asked!.searchParams.get('roomId')).toBe('room-101');
+  expect(asked!.searchParams.get('checkIn')).toBe('2030-01-10');
+  expect(asked!.searchParams.get('checkOut')).toBe('2030-01-12');
+});
+
+test('shows a message in the summary when the estimate cannot be worked out', async () => {
+  server.use(
+    availabilityWith([ROOM_101]),
+    http.get('*/api/v1/public/estimate', () => HttpResponse.json({ error: 'room not found' }, { status: 404 })),
+  );
+  renderFrontOffice();
+  setDates('2030-01-10', '2030-01-12');
+  await userEvent.click(screen.getByRole('button', { name: 'Search rooms' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Book room 101' }));
+
+  const summary = screen.getByRole('complementary', { name: 'Booking summary' });
+  expect(await within(summary).findByRole('alert')).toBeInTheDocument();
+  expect(screen.queryByTestId('estimate-total')).not.toBeInTheDocument();
 });
 
 test('asks for both dates before searching', async () => {
@@ -335,7 +384,7 @@ test('closing the room details leaves the list as it was', async () => {
   expect(screen.getByTestId('offer-101')).toBeInTheDocument();
 });
 
-test('the summary shows the nights, the rate and the server total; a different room can be chosen', async () => {
+test('the summary shows the nights, the rate and the estimated total from the server; a different room can be chosen', async () => {
   server.use(availabilityWith([ROOM_101]));
   renderFrontOffice();
   await searchJan10to12();
@@ -344,7 +393,7 @@ test('the summary shows the nights, the rate and the server total; a different r
   const summary = screen.getByRole('complementary', { name: 'Booking summary' });
   expect(summary).toHaveTextContent('2 nights');
   expect(summary).toHaveTextContent('$129.00 per night');
-  expect(screen.getByTestId('summary-total')).toHaveTextContent('$258.00');
+  expect(await screen.findByTestId('estimate-total')).toHaveTextContent('$294.43');
 
   await userEvent.click(screen.getByRole('button', { name: 'Choose a different room' }));
   expect(screen.queryByRole('form', { name: /your details/i })).not.toBeInTheDocument();
