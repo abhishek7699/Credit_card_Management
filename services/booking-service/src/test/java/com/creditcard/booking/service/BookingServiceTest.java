@@ -656,10 +656,10 @@ class BookingServiceTest {
 
         BigDecimal balance = service.getBalanceDue(legacyBooking);
 
-        // Bill: 200.00 room + 4.00 service fee + 24.50 extras + 24.24 tax = 252.74. The legacy
+        // Bill: 200.00 room + 4.00 service fee + 24.50 extras + 25.71 tax = 254.21. The legacy
         // marker cancels the 200.00 room already paid at booking, and 10.00 was paid at checkout:
-        // 252.74 - 200.00 - 10.00. The room cost is never charged a second time.
-        assertThat(balance).isEqualByComparingTo(new BigDecimal("42.74"));
+        // 254.21 - 200.00 - 10.00. The room cost is never charged a second time.
+        assertThat(balance).isEqualByComparingTo(new BigDecimal("44.21"));
     }
 
     @Test

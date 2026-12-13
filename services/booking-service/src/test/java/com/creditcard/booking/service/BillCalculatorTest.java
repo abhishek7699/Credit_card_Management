@@ -35,12 +35,12 @@ class BillCalculatorTest {
                 .containsExactly("ROOM", "SVC", "EXTRA_MINIBAR", "TAX_SALES", "TAX_OCC");
         assertThat(amountOf(bill, "ROOM")).isEqualTo(new BigDecimal("238.00"));
         assertThat(amountOf(bill, "SVC")).isEqualTo(new BigDecimal("4.76"));              // 2% of 238.00 = 4.76
-        assertThat(amountOf(bill, "EXTRA_MINIBAR")).isEqualTo(new BigDecimal("24.50"));   // untaxed
-        assertThat(amountOf(bill, "TAX_SALES")).isEqualTo(new BigDecimal("14.57"));       // 6% of 242.76 = 14.5656 -> 14.57
+        assertThat(amountOf(bill, "EXTRA_MINIBAR")).isEqualTo(new BigDecimal("24.50"));
+        assertThat(amountOf(bill, "TAX_SALES")).isEqualTo(new BigDecimal("16.04"));       // 6% of (238.00 + 4.76 + 24.50) = 6% of 267.26 = 16.0356 -> 16.04
         assertThat(amountOf(bill, "TAX_OCC")).isEqualTo(new BigDecimal("14.28"));         // 6% of 238.00 = 14.28
         assertThat(bill.subtotal()).isEqualTo(new BigDecimal("267.26"));                  // 238.00 + 4.76 + 24.50
-        assertThat(bill.totalTax()).isEqualTo(new BigDecimal("28.85"));                   // 14.57 + 14.28
-        assertThat(bill.grandTotal()).isEqualTo(new BigDecimal("296.11"));
+        assertThat(bill.totalTax()).isEqualTo(new BigDecimal("30.32"));                   // 16.04 + 14.28
+        assertThat(bill.grandTotal()).isEqualTo(new BigDecimal("297.58"));                // 267.26 + 30.32
     }
 
     /** Stay 2: a room charge that lands exactly on a half cent for two lines, so HALF_UP is what decides them. */
@@ -54,6 +54,18 @@ class BillCalculatorTest {
         assertThat(bill.subtotal()).isEqualTo(new BigDecimal("127.76"));
         assertThat(bill.totalTax()).isEqualTo(new BigDecimal("15.19"));
         assertThat(bill.grandTotal()).isEqualTo(new BigDecimal("142.95"));
+    }
+
+    /** The extra alone sits on a half cent: 6% of (100.00 + 2.00 + 8.25) = 6.615, which HALF_UP makes 6.62 (without the extra it is 6.12). */
+    @Test
+    void salesTaxIsChargedOnExtras_andRoundsHalfUp_whileOccupancyTaxStaysOnTheRoomOnly() {
+        Bill bill = calculator.calculate(new BigDecimal("100.00"),
+                List.of(extra(ChargeType.ROOM_SERVICE, "Snack", "8.25")));
+
+        assertThat(amountOf(bill, "TAX_SALES")).isEqualTo(new BigDecimal("6.62"));
+        assertThat(amountOf(bill, "TAX_OCC")).isEqualTo(new BigDecimal("6.00"));    // room only: unchanged by the extra
+        assertThat(bill.totalTax()).isEqualTo(new BigDecimal("12.62"));
+        assertThat(bill.grandTotal()).isEqualTo(new BigDecimal("122.87"));          // 110.25 + 12.62
     }
 
     @Test

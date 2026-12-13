@@ -71,8 +71,9 @@ class DashboardIntegrationTest {
                     + "last_name VARCHAR(100) NOT NULL, gov_id_last4 VARCHAR(4), date_of_birth DATE, "
                     + "check_in DATE NOT NULL, check_out DATE NOT NULL, status VARCHAR(20) NOT NULL)");
             s.execute("CREATE TABLE IF NOT EXISTS checkout_payment_attempts (id UUID PRIMARY KEY, booking_id UUID NOT NULL, "
-                    + "status VARCHAR(20) NOT NULL)");
-            s.execute("CREATE TABLE IF NOT EXISTS checkout_bills (id UUID PRIMARY KEY, booking_id UUID NOT NULL, attempt_id UUID)");
+                    + "status VARCHAR(20) NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+            s.execute("CREATE TABLE IF NOT EXISTS checkout_bills (id UUID PRIMARY KEY, booking_id UUID NOT NULL, attempt_id UUID, "
+                    + "created_at TIMESTAMPTZ NOT NULL DEFAULT now())");
             s.execute("CREATE TABLE IF NOT EXISTS checkout_bill_lines (id UUID PRIMARY KEY, bill_id UUID NOT NULL, "
                     + "position INT NOT NULL, cost_code VARCHAR(30) NOT NULL, amount DECIMAL(10,2) NOT NULL, is_tax BOOLEAN NOT NULL)");
             s.execute("CREATE TABLE IF NOT EXISTS rooms (id UUID PRIMARY KEY, room_number VARCHAR(10))");
@@ -89,18 +90,18 @@ class DashboardIntegrationTest {
              Statement s = c.createStatement()) {
             s.execute("TRUNCATE bookings, checkout_payment_attempts, checkout_bills, checkout_bill_lines");
 
-            // B1: Jane Doe, checked out Dec 2, one paid bill. Non-tax 238.00 + 4.76 + 24.50 = 267.26, tax 14.57 + 14.28 = 28.85.
+            // B1: Jane Doe, checked out Dec 2, one paid bill. Non-tax 238.00 + 4.76 + 24.50 = 267.26, tax 16.04 (6% of 267.26) + 14.28 = 30.32.
             booking(s, "b1", "Jane", "Doe", "1234", "1990-05-17", "2026-11-30", "2026-12-02", "CHECKED_OUT");
-            attempt(s, "a1", "b1", "AUTHORIZED");
+            attempt(s, "a1", "b1", "AUTHORIZED", "2026-12-02T15:00:00Z");
             bill(s, "bill1", "b1", "a1", new String[][] {
                     {"ROOM", "238.00", "f"}, {"SVC", "4.76", "f"}, {"EXTRA_MINIBAR", "24.50", "f"},
-                    {"TAX_SALES", "14.57", "t"}, {"TAX_OCC", "14.28", "t"}});
+                    {"TAX_SALES", "16.04", "t"}, {"TAX_OCC", "14.28", "t"}});
 
-            // B2: John Smith, checked out Dec 2. A bill charged through a DECLINED attempt (must not count) and the paid one.
-            booking(s, "b2", "John", "Smith", "5678", "1985-01-01", "2026-12-01", "2026-12-02", "CHECKED_OUT");
-            attempt(s, "a2-declined", "b2", "DECLINED");
+            // B2: John Smith, an EARLY checkout: planned to leave Dec 5, paid on Dec 2, so he counts on Dec 2. A bill charged through a DECLINED attempt (must not count) and the paid one.
+            booking(s, "b2", "John", "Smith", "5678", "1985-01-01", "2026-12-01", "2026-12-05", "CHECKED_OUT");
+            attempt(s, "a2-declined", "b2", "DECLINED", "2026-12-02T09:00:00Z");
             bill(s, "bill2-declined", "b2", "a2-declined", new String[][] {{"ROOM", "999.00", "f"}, {"TAX_OCC", "99.00", "t"}});
-            attempt(s, "a2", "b2", "AUTHORIZED");
+            attempt(s, "a2", "b2", "AUTHORIZED", "2026-12-02T16:00:00Z");
             bill(s, "bill2", "b2", "a2", new String[][] {{"ROOM", "120.00", "f"}, {"TAX_OCC", "7.20", "t"}});
 
             // B3: Jane Doe again (same guest), confirmed, Dec 2 - Dec 4: a stay, not a sale.
@@ -108,7 +109,7 @@ class DashboardIntegrationTest {
             // B4: cancelled stay in range: not a guest. B5: checked out after the range: not in it.
             booking(s, "b4", "Ghost", "Guest", "0000", "1970-01-01", "2026-12-01", "2026-12-03", "CANCELLED");
             booking(s, "b5", "Late", "Leaver", "4321", "1999-09-09", "2026-12-08", "2026-12-10", "CHECKED_OUT");
-            attempt(s, "a5", "b5", "AUTHORIZED");
+            attempt(s, "a5", "b5", "AUTHORIZED", "2026-12-08T10:00:00Z");
             bill(s, "bill5", "b5", "a5", new String[][] {{"ROOM", "500.00", "f"}, {"TAX_OCC", "30.00", "t"}});
         }
         // Fees: Dec 2 3.20 + 1.10; Dec 4 9.99 (outside the range); one settled transaction with no fee.
@@ -129,8 +130,8 @@ class DashboardIntegrationTest {
         assertThat(r.guestCount()).isEqualTo(2);                                  // Jane (two stays, one guest) and John
         assertThat(r.salesCount()).isEqualTo(2);                                  // B1 and B2; the declined bill and B5 do not count
         assertThat(r.revenueExclTax()).isEqualByComparingTo("387.26");            // 267.26 + 120.00
-        assertThat(r.taxCollected()).isEqualByComparingTo("36.05");               // 28.85 + 7.20
-        assertThat(r.revenueInclTax()).isEqualByComparingTo("423.31");
+        assertThat(r.taxCollected()).isEqualByComparingTo("37.52");               // 30.32 + 7.20
+        assertThat(r.revenueInclTax()).isEqualByComparingTo("424.78");
         assertThat(r.expenditure()).isEqualByComparingTo("4.30");                 // 3.20 + 1.10
         assertThat(r.netSales()).isEqualByComparingTo("382.96");                  // 387.26 - 4.30
         assertThat(r.daily()).hasSize(3);
@@ -139,6 +140,21 @@ class DashboardIntegrationTest {
         assertThat(dec2.guestCount()).isEqualTo(2);
         assertThat(dec2.expenditure()).isEqualByComparingTo("4.30");
         assertThat(r.daily().get(0).salesCount()).isZero();
+    }
+
+    /** B2 planned to leave Dec 5 but paid on Dec 2: the sale is on Dec 2 and not on its planned check-out date. */
+    @Test
+    void anEarlyCheckoutCountsOnTheDayItWasPaid_notOnThePlannedCheckoutDate() {
+        DashboardResponse onPlannedDate = restTemplate.getForEntity(
+                "/internal/reporting/dashboard?from=2026-12-05&to=2026-12-05", DashboardResponse.class).getBody();
+        DashboardResponse onPaidDate = restTemplate.getForEntity(
+                "/internal/reporting/dashboard?from=2026-12-02&to=2026-12-02", DashboardResponse.class).getBody();
+
+        assertThat(onPlannedDate).isNotNull();
+        assertThat(onPlannedDate.salesCount()).isZero();
+        assertThat(onPaidDate).isNotNull();
+        assertThat(onPaidDate.salesCount()).isEqualTo(2);                          // B1 and the early checkout B2
+        assertThat(onPaidDate.revenueExclTax()).isEqualByComparingTo("387.26");
     }
 
     @Test
@@ -183,12 +199,15 @@ class DashboardIntegrationTest {
                 + "', '" + in + "', '" + out + "', '" + status + "')");
     }
 
-    private static void attempt(Statement s, String key, String bookingKey, String status) throws SQLException {
-        s.execute("INSERT INTO checkout_payment_attempts VALUES ('" + id(key) + "', '" + id(bookingKey) + "', '" + status + "')");
+    /** {@code chargedAt} is when the attempt reached its status (updated_at): the moment the card was charged. */
+    private static void attempt(Statement s, String key, String bookingKey, String status, String chargedAt) throws SQLException {
+        s.execute("INSERT INTO checkout_payment_attempts (id, booking_id, status, created_at, updated_at) VALUES ('" + id(key)
+                + "', '" + id(bookingKey) + "', '" + status + "', '" + chargedAt + "', '" + chargedAt + "')");
     }
 
     private static void bill(Statement s, String key, String bookingKey, String attemptKey, String[][] lines) throws SQLException {
-        s.execute("INSERT INTO checkout_bills VALUES ('" + id(key) + "', '" + id(bookingKey) + "', '" + id(attemptKey) + "')");
+        s.execute("INSERT INTO checkout_bills (id, booking_id, attempt_id) VALUES ('" + id(key) + "', '" + id(bookingKey)
+                + "', '" + id(attemptKey) + "')");
         int position = 0;
         for (String[] line : lines) {
             s.execute("INSERT INTO checkout_bill_lines VALUES ('" + UUID.randomUUID() + "', '" + id(key) + "', " + position++

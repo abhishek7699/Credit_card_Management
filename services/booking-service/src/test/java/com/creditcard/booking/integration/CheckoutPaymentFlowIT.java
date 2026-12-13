@@ -244,7 +244,7 @@ class CheckoutPaymentFlowIT {
         CheckoutPaymentAttempt attempt = checkoutPaymentAttemptRepository
                 .findByBookingIdInAndStatusIn(List.of(booking.getId()), List.of(CheckoutAttemptStatus.PENDING))
                 .get(0);
-        assertThat(attempt.getAmount()).isEqualByComparingTo(new BigDecimal("18.50"));
+        assertThat(attempt.getAmount()).isEqualByComparingTo(new BigDecimal("19.61"));
 
         sendOutcome(attempt.getTransactionId(), "AUTHORIZED");
 
@@ -273,8 +273,8 @@ class CheckoutPaymentFlowIT {
                 new ChargeRequest(ChargeType.MINIBAR, "Minibar", new BigDecimal("24.50")));
 
         var preview = bookingService.getBill(booking.getId());
-        assertThat(preview.grandTotal()).isEqualByComparingTo("296.11");
-        assertThat(preview.balanceDue()).isEqualByComparingTo("296.11");
+        assertThat(preview.grandTotal()).isEqualByComparingTo("297.58");
+        assertThat(preview.balanceDue()).isEqualByComparingTo("297.58");
 
         bookingService.checkOut(booking.getId(), new CardDetails("4111111111111111", "12/30", "123", "Jane Doe"));
         CheckoutPaymentAttempt attempt = checkoutPaymentAttemptRepository
@@ -284,7 +284,7 @@ class CheckoutPaymentFlowIT {
                 .filter(b -> attempt.getId().equals(b.getAttemptId())).findFirst().orElseThrow();
         var storedLines = billLineRepository.findByBillIdOrderByPositionAsc(storedHeader.getId());
         assertThat(attempt.getAmount()).isEqualByComparingTo(storedHeader.getGrandTotal());
-        assertThat(attempt.getAmount()).isEqualByComparingTo("296.11");
+        assertThat(attempt.getAmount()).isEqualByComparingTo("297.58");
         assertThat(storedLines).extracting(l -> l.getCostCode())
                 .containsExactly("ROOM", "SVC", "EXTRA_MINIBAR", "TAX_SALES", "TAX_OCC");
         assertThat(storedLines.stream().map(l -> l.getAmount()).reduce(BigDecimal.ZERO, BigDecimal::add))
@@ -299,7 +299,7 @@ class CheckoutPaymentFlowIT {
 
         // Paid: the endpoint now returns the stored bill, nothing is left to pay.
         var paid = bookingService.getBill(bookingId);
-        assertThat(paid.grandTotal()).isEqualByComparingTo("296.11");
+        assertThat(paid.grandTotal()).isEqualByComparingTo("297.58");
         assertThat(paid.lines()).hasSize(5);
         assertThat(paid.balanceDue()).isEqualByComparingTo("0.00");
     }
@@ -324,7 +324,7 @@ class CheckoutPaymentFlowIT {
                         .isEqualTo(BookingStatus.CHECKED_IN));
         assertThat(roomRepository.findById(room.getId()).orElseThrow().getStatus()).isEqualTo(RoomStatus.OCCUPIED);
         BigDecimal balance = bookingService.getBalanceDue(bookingService.getById(booking.getId()));
-        assertThat(balance).isEqualByComparingTo(new BigDecimal("6.00"));
+        assertThat(balance).isEqualByComparingTo(new BigDecimal("6.36"));
 
         // Retryable: a second checkOut call succeeds now that the attempt resolved.
         Booking retry = bookingService.checkOut(booking.getId(), card);

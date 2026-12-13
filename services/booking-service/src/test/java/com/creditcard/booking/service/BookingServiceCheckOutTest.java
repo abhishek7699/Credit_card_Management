@@ -196,7 +196,7 @@ class BookingServiceCheckOutTest {
 
         ArgumentCaptorHolder saved = new ArgumentCaptorHolder();
         verify(checkoutPaymentAttemptRepository, atLeastOnce()).save(saved.capture());
-        assertThat(saved.value().getAmount()).isEqualByComparingTo(new BigDecimal("24.50"));
+        assertThat(saved.value().getAmount()).isEqualByComparingTo(new BigDecimal("25.97"));
         assertThat(saved.value().getStatus()).isEqualTo(CheckoutAttemptStatus.PENDING);
         verify(checkoutPaymentAttemptRepository).linkTransactionIfAbsent(attemptId, "txn-checkout-success");
         assertThat(keysSeen).containsExactly(attemptId.toString());
@@ -235,10 +235,10 @@ class BookingServiceCheckOutTest {
         ArgumentCaptorHolder attempt = new ArgumentCaptorHolder();
         verify(checkoutPaymentAttemptRepository, atLeastOnce()).save(attempt.capture());
 
-        assertThat(storedBill.getValue().grandTotal()).isEqualTo(new BigDecimal("296.11"));   // 238.00 + 4.76 + 24.50 + 28.85 tax
+        assertThat(storedBill.getValue().grandTotal()).isEqualTo(new BigDecimal("297.58"));   // 238.00 + 4.76 + 24.50 + 30.32 tax
         assertThat(attempt.value().getAmount()).isEqualByComparingTo(storedBill.getValue().grandTotal());
         assertThat(new BigDecimal(sentToPayment.get())).isEqualByComparingTo(storedBill.getValue().grandTotal());
-        assertThat(sentToPayment.get()).isEqualTo("296.11");
+        assertThat(sentToPayment.get()).isEqualTo("297.58");
     }
 
     @Test

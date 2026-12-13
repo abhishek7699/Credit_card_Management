@@ -112,7 +112,7 @@ class ChargeFlowIT {
         assertThat(charges.get(1).getType()).isEqualTo(ChargeType.MINIBAR);
 
         BigDecimal balance = bookingService.getBalanceDue(bookingService.getById(booking.getId()));
-        assertThat(balance).isEqualByComparingTo(new BigDecimal("24.50"));
+        assertThat(balance).isEqualByComparingTo(new BigDecimal("25.97"));
     }
 
     @Test
