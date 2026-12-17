@@ -34,6 +34,8 @@ public class DashboardService {
 
         Map<LocalDate, DashboardSource.SalesDay> sales = new HashMap<>();
         source.salesByDay(from, to).forEach(s -> sales.put(s.day(), s));
+        Map<LocalDate, BigDecimal> refunds = new HashMap<>();
+        source.refundsByDay(from, to).forEach(r -> refunds.merge(r.day(), money(r.refunds()), BigDecimal::add));
         Map<LocalDate, BigDecimal> fees = new HashMap<>();
         source.feesByDay(from, to).forEach(f -> fees.merge(f.day(), money(f.fees()), BigDecimal::add));
         List<DashboardSource.Stay> stays = source.staysOverlapping(from, to);
@@ -43,14 +45,19 @@ public class DashboardService {
         BigDecimal totalExcl = ZERO;
         BigDecimal totalTax = ZERO;
         BigDecimal totalFees = ZERO;
+        BigDecimal totalRefunds = ZERO;
         for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
             DashboardSource.SalesDay s = sales.get(day);
             long salesCount = s == null ? 0 : s.salesCount();
             BigDecimal excl = s == null ? ZERO : money(s.exclTax());
             BigDecimal tax = s == null ? ZERO : money(s.tax());
             BigDecimal expenditure = fees.getOrDefault(day, ZERO);
+            // A refund is negative revenue.
+            BigDecimal refunded = refunds.getOrDefault(day, ZERO).negate();
             daily.add(new DashboardResponse.Day(day, guestsInHouse(stays, day), salesCount,
-                    excl, tax, excl.add(tax), expenditure, excl.subtract(expenditure)));
+                    excl, tax, refunded, excl.add(tax).add(refunded), expenditure,
+                    excl.subtract(expenditure).add(refunded)));
+            totalRefunds = totalRefunds.add(refunded);
             totalSales += salesCount;
             totalExcl = totalExcl.add(excl);
             totalTax = totalTax.add(tax);
@@ -60,7 +67,8 @@ public class DashboardService {
         Set<String> guests = new HashSet<>();
         stays.forEach(stay -> guests.add(stay.guestKey()));
         return new DashboardResponse(from, to, CURRENCY, EXPENDITURE_LABEL, guests.size(), totalSales,
-                totalExcl, totalTax, totalExcl.add(totalTax), totalFees, totalExcl.subtract(totalFees), List.copyOf(daily));
+                totalExcl, totalTax, totalRefunds, totalExcl.add(totalTax).add(totalRefunds), totalFees,
+                totalExcl.subtract(totalFees).add(totalRefunds), List.copyOf(daily));
     }
 
     /** from must not be after to, and the range (both ends included) is at most 366 days. */

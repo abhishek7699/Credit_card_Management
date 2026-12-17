@@ -94,6 +94,24 @@ class ApiGatewayIntegrationTest {
                     }
 
                     @Override
+                    public void voidTransaction(
+                            com.creditcard.transaction.grpc.v1.TransactionActionRequest req,
+                            StreamObserver<com.creditcard.transaction.grpc.v1.TransactionActionResponse> observer) {
+                        observer.onNext(com.creditcard.transaction.grpc.v1.TransactionActionResponse.newBuilder()
+                                .setTransactionId(req.getTransactionId()).setStatus("VOIDED").build());
+                        observer.onCompleted();
+                    }
+
+                    @Override
+                    public void refundTransaction(
+                            com.creditcard.transaction.grpc.v1.TransactionActionRequest req,
+                            StreamObserver<com.creditcard.transaction.grpc.v1.TransactionActionResponse> observer) {
+                        observer.onError(Status.FAILED_PRECONDITION
+                                .withDescription("Cannot refund transaction: status is AUTHORIZED, SETTLED is required")
+                                .asRuntimeException());
+                    }
+
+                    @Override
                     public void getTransaction(
                             com.creditcard.transaction.grpc.v1.GetTransactionRequest req,
                             StreamObserver<GetTransactionResponse> observer) {
@@ -170,6 +188,18 @@ class ApiGatewayIntegrationTest {
         return "Bearer token-support-" + sub;
     }
 
+    private String roleToken(String role) {
+        Jwt jwt = Jwt.withTokenValue("token-role-" + role)
+                .header("alg", "RS256")
+                .claim("sub", "user-" + role)
+                .claim("authorities", List.of("ROLE_" + role))
+                .issuedAt(Instant.now())
+                .expiresAt(Instant.now().plusSeconds(300))
+                .build();
+        when(jwtDecoder.decode("token-role-" + role)).thenReturn(Mono.just(jwt));
+        return "Bearer token-role-" + role;
+    }
+
     private static final String INITIATE_BODY = """
             {"cardNumber":"4111111111111111","cardExpiry":"12/27","cvv":"123",\
             "cardholderName":"Test User","amount":"99.99","currencyCode":"USD"}""";
@@ -221,6 +251,64 @@ class ApiGatewayIntegrationTest {
     }
 
     // ── Group 2: RBAC ──────────────────────────────────────────────────────────
+
+    // ── Void / refund routes: roles, merchant isolation, 409 ──────────────────
+    // Named group2_* so they run (in method-name order) before group5_*, which opens the transaction circuit breaker.
+
+    @Test
+    void group2_6_void_asTheOwningMerchant_returns200Voided() {
+        webClient.post().uri("/api/v1/transactions/" + FIXED_TX_ID + "/void")
+                .header(HttpHeaders.AUTHORIZATION, merchantToken("merchant-001"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.status").isEqualTo("VOIDED");
+    }
+
+    @Test
+    void group2_7_void_asAnAdmin_returns200() {
+        webClient.post().uri("/api/v1/transactions/" + FIXED_TX_ID + "/void")
+                .header(HttpHeaders.AUTHORIZATION, adminToken("admin-void"))
+                .exchange()
+                .expectStatus().isOk();
+    }
+
+    @Test
+    void group2_8_void_asAnotherMerchant_returns403() {
+        webClient.post().uri("/api/v1/transactions/" + FIXED_TX_ID + "/void")
+                .header(HttpHeaders.AUTHORIZATION, merchantToken("merchant-002"))
+                .exchange()
+                .expectStatus().isForbidden();
+    }
+
+    @Test
+    void group2_9_voidAndRefund_asFrontDeskOrSupport_return403() {
+        for (String role : List.of("FRONT_DESK", "HOUSEKEEPING", "SUPPORT")) {
+            webClient.post().uri("/api/v1/transactions/" + FIXED_TX_ID + "/void")
+                    .header(HttpHeaders.AUTHORIZATION, roleToken(role))
+                    .exchange().expectStatus().isForbidden();
+            webClient.post().uri("/api/v1/transactions/" + FIXED_TX_ID + "/refund")
+                    .header(HttpHeaders.AUTHORIZATION, roleToken(role))
+                    .exchange().expectStatus().isForbidden();
+        }
+    }
+
+    @Test
+    void group2_91_voidAndRefund_withNoToken_return401() {
+        webClient.post().uri("/api/v1/transactions/" + FIXED_TX_ID + "/void")
+                .exchange().expectStatus().isUnauthorized();
+        webClient.post().uri("/api/v1/transactions/" + FIXED_TX_ID + "/refund")
+                .exchange().expectStatus().isUnauthorized();
+    }
+
+    @Test
+    void group2_92_refund_ofAPaymentThatIsNotSettled_returns409WithTheReason() {
+        webClient.post().uri("/api/v1/transactions/" + FIXED_TX_ID + "/refund")
+                .header(HttpHeaders.AUTHORIZATION, merchantToken("merchant-001"))
+                .exchange()
+                .expectStatus().isEqualTo(HttpStatus.CONFLICT)
+                .expectBody().jsonPath("$.message").value(m ->
+                        org.assertj.core.api.Assertions.assertThat(m.toString()).contains("SETTLED is required"));
+    }
 
     @Test
     void group2_1_merchantToken_getTransaction_returns200() {

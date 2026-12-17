@@ -17,9 +17,10 @@ These were named up front as out of scope for every layer until explicitly start
   only runs via `docker-compose.yml`; `scripts/e2e-test.sh --target kind` skips
   booking steps 12-13 for this reason (see `step12_booking_confirmed`/
   `step13_booking_declined`'s kind-mode guards).
-- **Refunds**: no automated refund flow exists anywhere in the payment core or
-  `booking-service`. The one case that needs one today — a late `AUTHORIZED`
-  outcome arriving after a booking's hold already expired (FR-019) — only logs
+- **Refunds**: `POST /api/v1/transactions/{id}/refund` now refunds a settled
+  payment in full (simulator only; see "Void, refund and fraud blocking"
+  below). `booking-service` still has no refund flow: a late `AUTHORIZED`
+  outcome arriving after a booking's hold already expired (FR-019) only logs
   a WARN for a human to action manually; nothing pages or alerts on it yet.
 - **Pricing rules**: room rates are flat, Flyway-seeded, and static. No
   seasonal/dynamic pricing, taxes, fees, or discounts.
@@ -193,3 +194,22 @@ These were named up front as out of scope for every layer until explicitly start
   booking itself still refuses a taken room. It checks the same stay-length and date rules as a booking.
 - **The estimate is for the room only**: extras are not known until the stay, so the bill at checkout can be higher.
 - **The email is plain text, English only, with no unsubscribe or resend**.
+
+## Void, refund and fraud blocking (payment core)
+
+Built: void (AUTHORIZED, not settled), full refund (SETTLED), automatic void on a fraud alert, all API only,
+simulator only. Left out on purpose:
+
+- **Fraud alert before authorization.** fraud-detection runs on `transaction.initiated`, concurrently with
+  authorization. An alert that arrives while the payment is still PENDING is not applied (only AUTHORIZED
+  payments are voided), so a fast alert can miss. Fix when wanted: remember the alert and void on the
+  PENDING to AUTHORIZED transition.
+- **Void racing settlement.** transaction-service learns a payment settled from the `transaction.settled`
+  event. A void in the window between the batch capturing a payment and that event being consumed succeeds
+  in transaction-service while settlement has already captured it. Closing it needs settlement to confirm
+  the void synchronously.
+- **Partial refunds** (full amount only) and **Mastercard void/refund** for refunds: `refund` on the
+  Mastercard processor answers `REFUND_REJECTED` and calls nothing.
+- **Staff app screens** for void and refund (API only in this change).
+- **Voided or refunded checkout payments** do not change the booking: booking-service does not read
+  `transaction.voided` or `transaction.refunded`.

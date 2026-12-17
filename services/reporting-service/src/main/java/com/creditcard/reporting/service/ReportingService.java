@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
@@ -26,6 +27,9 @@ import java.util.stream.Collectors;
 
 @Service
 public class ReportingService {
+
+    static final String STATUS_VOIDED = "VOIDED";
+    static final String STATUS_REFUNDED = "REFUNDED";
 
     private final TransactionReportRepository txRepository;
     private final MerchantSettlementReportRepository merchantSettlementRepository;
@@ -83,6 +87,9 @@ public class ReportingService {
         }
         if (status != null) {
             spec = spec.and((root, query, cb) -> cb.equal(root.get("status"), status));
+        } else {
+            // A voided payment never happened as far as the money goes: left out unless asked for by status.
+            spec = spec.and((root, query, cb) -> cb.notEqual(root.get("status"), STATUS_VOIDED));
         }
         return spec;
     }
@@ -107,7 +114,8 @@ public class ReportingService {
         r.setCardToken(tx.getCardToken());
         r.setMaskedCardNumber(tx.getMaskedCardNumber());
         r.setMerchantId(tx.getMerchantId());
-        r.setAmount(tx.getAmount());
+        // A refund is negative revenue: shown as minus the refunded amount.
+        r.setAmount(STATUS_REFUNDED.equals(tx.getStatus()) ? tx.getAmount().negate() : tx.getAmount());
         r.setCurrencyCode(tx.getCurrencyCode());
         r.setStatus(tx.getStatus());
         r.setBatchId(tx.getBatchId());
@@ -123,7 +131,12 @@ public class ReportingService {
     public MerchantSummaryResponse getMerchantSummary(String merchantId, LocalDate from, LocalDate to) {
         List<MerchantSettlement> records = merchantSettlementRepository
                 .findByMerchantIdAndSettlementDateBetween(merchantId, from, to);
-        return aggregateMerchantSummary(merchantId, from, to, records);
+        BigDecimal refunds = txRepository.sumRefunds(merchantId, startOf(from), startOf(to.plusDays(1)));
+        return aggregateMerchantSummary(merchantId, from, to, records, refunds);
+    }
+
+    private static Instant startOf(LocalDate day) {
+        return day.atStartOfDay(ZoneOffset.UTC).toInstant();
     }
 
     public PagedResponse<MerchantSummaryResponse> getAllMerchantsSummary(
@@ -135,8 +148,16 @@ public class ReportingService {
         Map<String, List<MerchantSettlement>> byMerchant = allRecords.stream()
                 .collect(Collectors.groupingBy(MerchantSettlement::getMerchantId));
 
+        Map<String, BigDecimal> refundsByMerchant = new java.util.HashMap<>();
+        for (Object[] row : txRepository.sumRefundsByMerchant(startOf(from), startOf(to.plusDays(1)))) {
+            refundsByMerchant.put((String) row[0], (BigDecimal) row[1]);
+        }
+        // A merchant with refunds but no settlement in the period still gets a (negative) summary.
+        refundsByMerchant.keySet().forEach(m -> byMerchant.putIfAbsent(m, List.of()));
+
         List<MerchantSummaryResponse> summaries = byMerchant.entrySet().stream()
-                .map(e -> aggregateMerchantSummary(e.getKey(), from, to, e.getValue()))
+                .map(e -> aggregateMerchantSummary(e.getKey(), from, to, e.getValue(),
+                        refundsByMerchant.getOrDefault(e.getKey(), BigDecimal.ZERO)))
                 .sorted(Comparator.comparing(MerchantSummaryResponse::getGrossAmount).reversed())
                 .collect(Collectors.toList());
 
@@ -155,7 +176,8 @@ public class ReportingService {
     }
 
     private MerchantSummaryResponse aggregateMerchantSummary(
-            String merchantId, LocalDate from, LocalDate to, List<MerchantSettlement> records) {
+            String merchantId, LocalDate from, LocalDate to, List<MerchantSettlement> records,
+            BigDecimal refundsTotal) {
 
         long txCount = records.stream().mapToLong(MerchantSettlement::getTransactionCount).sum();
         BigDecimal gross = records.stream()
@@ -172,9 +194,12 @@ public class ReportingService {
         MerchantSummaryResponse r = new MerchantSummaryResponse();
         r.setMerchantId(merchantId);
         r.setTransactionCount(txCount);
-        r.setGrossAmount(gross);
+        // Refunds are negative revenue: they reduce gross and net, and are shown on their own as a negative.
+        BigDecimal refunded = refundsTotal.negate();
+        r.setGrossAmount(gross.add(refunded));
         r.setTotalInterchangeFee(fee);
-        r.setNetSettlementAmount(net);
+        r.setNetSettlementAmount(net.add(refunded));
+        r.setRefundedAmount(refunded);
         r.setCurrencyCode(currency);
         r.setBatchCount(records.size());
         r.setFrom(from);

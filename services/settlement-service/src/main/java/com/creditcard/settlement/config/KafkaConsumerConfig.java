@@ -1,6 +1,7 @@
 package com.creditcard.settlement.config;
 
 import com.creditcard.settlement.kafka.event.TransactionAuthorizedEvent;
+import com.creditcard.settlement.kafka.event.TransactionReversalEvent;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;
@@ -38,6 +39,22 @@ public class KafkaConsumerConfig {
         props.put("spring.json.use.type.headers", false);
         props.put(JsonDeserializer.VALUE_DEFAULT_TYPE, TransactionAuthorizedEvent.class.getName());
         return props;
+    }
+
+    /** {@code transaction.voided} and {@code transaction.refunded}: their own default value type. */
+    @Bean
+    public ConcurrentKafkaListenerContainerFactory<String, TransactionReversalEvent> reversalContainerFactory(
+            MeterRegistry meterRegistry) {
+        Map<String, Object> props = consumerProps();
+        props.put(JsonDeserializer.VALUE_DEFAULT_TYPE, TransactionReversalEvent.class.getName());
+        DefaultKafkaConsumerFactory<String, TransactionReversalEvent> cf = new DefaultKafkaConsumerFactory<>(props);
+        cf.addListener(new MicrometerConsumerListener<>(meterRegistry));
+        ConcurrentKafkaListenerContainerFactory<String, TransactionReversalEvent> factory =
+                new ConcurrentKafkaListenerContainerFactory<>();
+        factory.setConsumerFactory(cf);
+        factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL_IMMEDIATE);
+        factory.getContainerProperties().setObservationEnabled(true);
+        return factory;
     }
 
     @Bean

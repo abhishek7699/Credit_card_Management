@@ -7,8 +7,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AuthorizationOutcomeTest {
 
     @Test
-    void shouldHaveFourValuesIncludingReleased() {
-        assertThat(AuthorizationOutcome.values()).hasSize(4);
+    void shouldHaveFiveValuesIncludingReleasedAndRefunded() {
+        assertThat(AuthorizationOutcome.values()).hasSize(5);
+    }
+
+    @Test
+    void refundedShouldNotBeApproved() {
+        assertThat(AuthorizationOutcome.REFUNDED.isApproved()).isFalse();
     }
 
     @Test

@@ -37,4 +37,11 @@ public interface PaymentProcessor {
      * {@code NO_OP} when a record exists but nothing is held.
      */
     ProcessorDecision releaseHold(UUID transactionId, String paymentToken);
+
+    /**
+     * Give back the full amount of a settled payment. Once per transaction: a second call finds nothing
+     * left to give back and returns {@code NO_OP}. {@code NO_AUTHORIZATION} when no authorization exists.
+     * {@code REFUND_REJECTED} when this processor cannot refund (the Mastercard path, for now).
+     */
+    ProcessorDecision refund(UUID transactionId, String paymentToken);
 }

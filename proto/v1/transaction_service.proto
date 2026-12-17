@@ -44,6 +44,30 @@ service TransactionService {
   // Errors: INVALID_ARGUMENT (malformed card data), UNAVAILABLE (Mastercard could not answer;
   // callers must fail closed, never treat it as MATCHED).
   rpc ValidateCard(ValidateCardRequest) returns (ValidateCardResponse);
+
+  // VoidTransaction: Cancels an AUTHORIZED payment that has not settled. Status becomes VOIDED and the
+  // card hold is released (asynchronously, via the transaction.voided event). Idempotent: voiding a
+  // VOIDED payment returns it unchanged. Errors: NOT_FOUND, FAILED_PRECONDITION (any other status).
+  rpc VoidTransaction(TransactionActionRequest) returns (TransactionActionResponse);
+
+  // RefundTransaction: Refunds the full amount of a SETTLED payment. Status becomes REFUNDED and the
+  // credit is restored (asynchronously, via the transaction.refunded event). Idempotent: refunding a
+  // REFUNDED payment returns it unchanged. Errors: NOT_FOUND, FAILED_PRECONDITION (any other status).
+  rpc RefundTransaction(TransactionActionRequest) returns (TransactionActionResponse);
+}
+
+// TransactionActionRequest: The payment to void or refund.
+message TransactionActionRequest {
+  // transaction_id: UUID of the transaction.
+  string transaction_id = 1;
+}
+
+// TransactionActionResponse: The payment after the action.
+message TransactionActionResponse {
+  string transaction_id = 1;
+
+  // status: VOIDED after VoidTransaction, REFUNDED after RefundTransaction.
+  string status = 2;
 }
 
 // InitiateTransactionRequest: Contains all card payment details as submitted by

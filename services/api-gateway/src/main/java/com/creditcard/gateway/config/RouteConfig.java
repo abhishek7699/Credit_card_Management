@@ -68,6 +68,34 @@ public class RouteConfig {
                                 .filter(grpcFilter.apply(config -> config.setOperation("GET"))))
                         .uri("http://localhost"))
 
+                // ── Transaction void / refund (POST) → gRPC VoidTransaction / RefundTransaction ──
+                // MERCHANT (own transactions) and ADMIN only: SecurityConfig's matcher and the filter's scope check.
+                .route("transaction-void", r -> r
+                        .path("/api/v1/transactions/{id}/void")
+                        .and().method(HttpMethod.POST)
+                        .filters(f -> f
+                                .requestRateLimiter(c -> c
+                                        .setRateLimiter(rateLimiter)
+                                        .setKeyResolver(keyResolver))
+                                .circuitBreaker(c -> c
+                                        .setName("transaction-service-cb")
+                                        .setFallbackUri("forward:/fallback/transaction"))
+                                .filter(grpcFilter.apply(config -> config.setOperation("VOID"))))
+                        .uri("http://localhost"))
+
+                .route("transaction-refund", r -> r
+                        .path("/api/v1/transactions/{id}/refund")
+                        .and().method(HttpMethod.POST)
+                        .filters(f -> f
+                                .requestRateLimiter(c -> c
+                                        .setRateLimiter(rateLimiter)
+                                        .setKeyResolver(keyResolver))
+                                .circuitBreaker(c -> c
+                                        .setName("transaction-service-cb")
+                                        .setFallbackUri("forward:/fallback/transaction"))
+                                .filter(grpcFilter.apply(config -> config.setOperation("REFUND"))))
+                        .uri("http://localhost"))
+
                 // ── Admin dashboard (GET) ─────────────────────────────────────────────
                 // ADMIN only: SecurityConfig's dedicated matcher. /api/v1/reports/x -> /internal/reporting/x.
                 .route("reporting-dashboard", r -> r

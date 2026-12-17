@@ -64,6 +64,9 @@ public class SecurityConfig {
                         // Transaction routes
                         .pathMatchers(HttpMethod.POST, "/api/v1/transactions")
                                 .hasAnyRole("MERCHANT", "ADMIN")
+                        // Void and refund: the paying side only (a merchant on its own payments, or an admin)
+                        .pathMatchers(HttpMethod.POST, "/api/v1/transactions/*/void", "/api/v1/transactions/*/refund")
+                                .hasAnyRole("MERCHANT", "ADMIN")
                         .pathMatchers(HttpMethod.GET, "/api/v1/transactions/**")
                                 .authenticated()
                         // Admin dashboard — ADMIN only (front desk, housekeeping, support, merchants get 403)

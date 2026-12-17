@@ -13,9 +13,11 @@ import java.util.List;
  *       (arrival and departure days count).</li>
  *   <li>{@code salesCount}: completed checkouts whose check-out date is in the range.</li>
  *   <li>{@code revenueExclTax} / {@code taxCollected}: the non-tax / tax lines of those checkouts' bills.</li>
+ *   <li>{@code refunds}: card payments refunded in the range, as a negative amount (negative revenue); zero
+ *       when none. Voided payments never appear. {@code revenueInclTax = revenueExclTax + taxCollected + refunds}.</li>
  *   <li>{@code expenditure}: card processing fees from settlement, by settlement date. Labelled
  *       {@code expenditureLabel} ("Processing fees") for now.</li>
- *   <li>{@code netSales = revenueExclTax - expenditure}.</li>
+ *   <li>{@code netSales = revenueExclTax - expenditure + refunds}.</li>
  * </ul>
  * {@code daily} has one entry per day of the range, zero-filled.
  */
@@ -28,6 +30,7 @@ public record DashboardResponse(
         long salesCount,
         BigDecimal revenueExclTax,
         BigDecimal taxCollected,
+        BigDecimal refunds,
         BigDecimal revenueInclTax,
         BigDecimal expenditure,
         BigDecimal netSales,
@@ -40,6 +43,7 @@ public record DashboardResponse(
             long salesCount,
             BigDecimal revenueExclTax,
             BigDecimal taxCollected,
+            BigDecimal refunds,
             BigDecimal revenueInclTax,
             BigDecimal expenditure,
             BigDecimal netSales

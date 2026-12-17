@@ -48,6 +48,9 @@ public class SettlementTransaction {
     @Column(name = "settled_at")
     private Instant settledAt;
 
+    @Column(name = "refunded_at")
+    private Instant refundedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -86,6 +89,9 @@ public class SettlementTransaction {
 
     public Instant getSettledAt() { return settledAt; }
     public void setSettledAt(Instant settledAt) { this.settledAt = settledAt; }
+
+    public Instant getRefundedAt() { return refundedAt; }
+    public void setRefundedAt(Instant refundedAt) { this.refundedAt = refundedAt; }
 
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }

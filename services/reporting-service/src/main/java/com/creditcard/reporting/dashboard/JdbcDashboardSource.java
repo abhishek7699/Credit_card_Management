@@ -76,11 +76,26 @@ public class JdbcDashboardSource implements DashboardSource {
     }
 
     @Override
+    public List<RefundDay> refundsByDay(LocalDate from, LocalDate to) {
+        String sql = """
+                SELECT CAST(refunded_at AT TIME ZONE 'UTC' AS DATE) AS day, SUM(amount) AS refunds
+                FROM settlement_transactions
+                WHERE status = 'REFUNDED' AND refunded_at >= ? AND refunded_at < ?
+                GROUP BY CAST(refunded_at AT TIME ZONE 'UTC' AS DATE)
+                """;
+        return settlementJdbc.query(sql,
+                (rs, i) -> new RefundDay(rs.getDate("day").toLocalDate(), rs.getBigDecimal("refunds")),
+                Timestamp.from(from.atStartOfDay().toInstant(ZoneOffset.UTC)),
+                Timestamp.from(to.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC)));
+    }
+
+    @Override
     public List<FeeDay> feesByDay(LocalDate from, LocalDate to) {
+        // A voided payment never settled and carries no fee; the status check makes that explicit.
         String sql = """
                 SELECT CAST(settled_at AT TIME ZONE 'UTC' AS DATE) AS day, SUM(settlement_fee) AS fees
                 FROM settlement_transactions
-                WHERE settlement_fee IS NOT NULL AND settled_at >= ? AND settled_at < ?
+                WHERE status <> 'VOIDED' AND settlement_fee IS NOT NULL AND settled_at >= ? AND settled_at < ?
                 GROUP BY CAST(settled_at AT TIME ZONE 'UTC' AS DATE)
                 """;
         return settlementJdbc.query(sql,

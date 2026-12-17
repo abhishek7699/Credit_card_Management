@@ -225,9 +225,9 @@ class ReportingControllerTest {
         LocalDate to = LocalDate.of(2026, 12, 2);
         when(dashboardService.dashboard(from, to)).thenReturn(new com.creditcard.reporting.dashboard.DashboardResponse(
                 from, to, "USD", "Processing fees", 2, 1, new BigDecimal("100.00"), new BigDecimal("12.00"),
-                new BigDecimal("112.00"), new BigDecimal("3.00"), new BigDecimal("97.00"),
+                new BigDecimal("0.00"), new BigDecimal("112.00"), new BigDecimal("3.00"), new BigDecimal("97.00"),
                 List.of(new com.creditcard.reporting.dashboard.DashboardResponse.Day(from, 2, 1,
-                        new BigDecimal("100.00"), new BigDecimal("12.00"), new BigDecimal("112.00"),
+                        new BigDecimal("100.00"), new BigDecimal("12.00"), new BigDecimal("0.00"), new BigDecimal("112.00"),
                         new BigDecimal("3.00"), new BigDecimal("97.00")))));
 
         mockMvc.perform(get("/internal/reporting/dashboard").param("from", "2026-12-01").param("to", "2026-12-02"))

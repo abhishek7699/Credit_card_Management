@@ -120,6 +120,12 @@ public class MastercardGatewayProcessor implements PaymentProcessor {
         return voided;
     }
 
+    /** Refunds are simulator-only for now: nothing is sent to Mastercard. */
+    @Override
+    public ProcessorDecision refund(UUID transactionId, String paymentToken) {
+        return ProcessorDecision.refundRejected("MASTERCARD_REFUND_NOT_SUPPORTED");
+    }
+
     private ProcessorDecision voidAtGateway(UUID transactionId) {
         GatewayResult result = client.voidAuthorization(transactionId);
         if (result.outcome() == GatewayOutcome.VOIDED) {

@@ -117,6 +117,11 @@ class DashboardIntegrationTest {
         fee("t2", "1.10", Instant.parse("2026-12-02T23:30:00Z"));
         fee("t3", "9.99", Instant.parse("2026-12-04T00:00:00Z"));
         fee("t4", null, Instant.parse("2026-12-02T12:00:00Z"));
+        // Refunds: Dec 2 40.00 (in the range, negative revenue) and Dec 9 15.00 (outside it).
+        // A voided payment on Dec 2: never counted anywhere, even with a stray fee on the row.
+        refunded("t5", "40.00", Instant.parse("2026-12-02T11:00:00Z"));
+        refunded("t6", "15.00", Instant.parse("2026-12-09T11:00:00Z"));
+        voided("t7", "250.00", Instant.parse("2026-12-02T13:00:00Z"));
     }
 
     @Test
@@ -131,14 +136,17 @@ class DashboardIntegrationTest {
         assertThat(r.salesCount()).isEqualTo(2);                                  // B1 and B2; the declined bill and B5 do not count
         assertThat(r.revenueExclTax()).isEqualByComparingTo("387.26");            // 267.26 + 120.00
         assertThat(r.taxCollected()).isEqualByComparingTo("37.52");               // 30.32 + 7.20
-        assertThat(r.revenueInclTax()).isEqualByComparingTo("424.78");
-        assertThat(r.expenditure()).isEqualByComparingTo("4.30");                 // 3.20 + 1.10
-        assertThat(r.netSales()).isEqualByComparingTo("382.96");                  // 387.26 - 4.30
+        assertThat(r.refunds()).isEqualByComparingTo("-40.00");                   // t5 only; t6 is outside the range
+        assertThat(r.revenueInclTax()).isEqualByComparingTo("384.78");            // 424.78 - 40.00
+        assertThat(r.expenditure()).isEqualByComparingTo("4.30");                 // 3.20 + 1.10; the voided row adds nothing
+        assertThat(r.netSales()).isEqualByComparingTo("342.96");                  // 387.26 - 4.30 - 40.00
         assertThat(r.daily()).hasSize(3);
         DashboardResponse.Day dec2 = r.daily().get(1);
         assertThat(dec2.salesCount()).isEqualTo(2);
         assertThat(dec2.guestCount()).isEqualTo(2);
         assertThat(dec2.expenditure()).isEqualByComparingTo("4.30");
+        assertThat(dec2.refunds()).isEqualByComparingTo("-40.00");
+        assertThat(r.daily().get(0).refunds()).isEqualByComparingTo("0.00");
         assertThat(r.daily().get(0).salesCount()).isZero();
     }
 
@@ -213,6 +221,34 @@ class DashboardIntegrationTest {
             s.execute("INSERT INTO checkout_bill_lines VALUES ('" + UUID.randomUUID() + "', '" + id(key) + "', " + position++
                     + ", '" + line[0] + "', " + line[1] + ", " + ("t".equals(line[2]) ? "true" : "false") + ")");
         }
+    }
+
+    private void refunded(String transactionId, String amount, Instant refundedAt) {
+        SettlementTransaction tx = row(transactionId, amount, "REFUNDED", refundedAt);
+        tx.setRefundedAt(refundedAt);
+        txRepository.save(tx);
+    }
+
+    /** A voided payment: never settled, but given a settled_at and a fee here to prove status alone keeps it out. */
+    private void voided(String transactionId, String amount, Instant at) {
+        SettlementTransaction tx = row(transactionId, amount, "VOIDED", at);
+        tx.setSettledAt(at);
+        tx.setSettlementFee(new BigDecimal("7.77"));
+        txRepository.save(tx);
+    }
+
+    private static SettlementTransaction row(String transactionId, String amount, String status, Instant at) {
+        SettlementTransaction tx = new SettlementTransaction();
+        tx.setTransactionId(transactionId);
+        tx.setMerchantId("HOTEL-001");
+        tx.setCardToken("tok");
+        tx.setMaskedCardNumber("4111-****-****-1111");
+        tx.setAmount(new BigDecimal(amount));
+        tx.setCurrencyCode("USD");
+        tx.setStatus(status);
+        tx.setAuthorizedAt(at);
+        tx.setCreatedAt(Instant.now());
+        return tx;
     }
 
     private void fee(String transactionId, String fee, Instant settledAt) {

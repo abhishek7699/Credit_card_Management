@@ -105,4 +105,34 @@ public class SimulatedProcessor implements PaymentProcessor {
         }
         return released ? ProcessorDecision.released() : ProcessorDecision.noOp();
     }
+
+    /**
+     * Restore the full amount of a settled payment to {@code available_credit}, once. Locks the card first,
+     * like {@link #releaseHold}. The AUTHORIZED record becomes REFUNDED, so a second call (or a refund after
+     * a release) finds no AUTHORIZED record and does nothing.
+     */
+    @Override
+    public ProcessorDecision refund(UUID transactionId, String paymentToken) {
+        Optional<CardAccount> accountOpt = cardAccountRepository.findByCardTokenForUpdate(paymentToken);
+        List<AuthorizationRecord> records = authorizationRecordRepository.findByTransactionId(transactionId);
+        if (records.isEmpty()) {
+            return ProcessorDecision.noAuthorization();
+        }
+
+        boolean refunded = false;
+        for (AuthorizationRecord record : records) {
+            if (record.getOutcome() != AuthorizationOutcome.AUTHORIZED) {
+                continue;
+            }
+            CardAccount account = accountOpt.orElseThrow(() -> new IllegalStateException(
+                    "no card account for the refund of txId " + transactionId));
+            account.setAvailableCredit(account.getAvailableCredit().add(record.getRequestedAmount()));
+            cardAccountRepository.save(account);
+            record.setOutcome(AuthorizationOutcome.REFUNDED);
+            authorizationRecordRepository.save(record);
+            refunded = true;
+            log.info("Refunded {} {} for txId={}", record.getRequestedAmount(), record.getCurrencyCode(), transactionId);
+        }
+        return refunded ? ProcessorDecision.refunded() : ProcessorDecision.noOp();
+    }
 }

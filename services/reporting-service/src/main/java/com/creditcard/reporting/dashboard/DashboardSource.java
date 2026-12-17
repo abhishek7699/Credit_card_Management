@@ -19,7 +19,13 @@ public interface DashboardSource {
     record FeeDay(LocalDate day, BigDecimal fees) {
     }
 
+    /** Card payments refunded on one day (the total of the refunded amounts, positive here). */
+    record RefundDay(LocalDate day, BigDecimal refunds) {
+    }
+
     List<SalesDay> salesByDay(LocalDate from, LocalDate to);
+
+    List<RefundDay> refundsByDay(LocalDate from, LocalDate to);
 
     List<Stay> staysOverlapping(LocalDate from, LocalDate to);
 

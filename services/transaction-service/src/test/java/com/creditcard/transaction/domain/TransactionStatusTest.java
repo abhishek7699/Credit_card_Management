@@ -12,8 +12,18 @@ class TransactionStatusTest {
                 TransactionStatus.PENDING,
                 TransactionStatus.AUTHORIZED,
                 TransactionStatus.DECLINED,
-                TransactionStatus.FAILED
+                TransactionStatus.FAILED,
+                TransactionStatus.SETTLED,
+                TransactionStatus.VOIDED,
+                TransactionStatus.REFUNDED
         );
+    }
+
+    @Test
+    void settledVoidedAndRefundedShouldBeTerminal() {
+        assertThat(TransactionStatus.SETTLED.isTerminal()).isTrue();
+        assertThat(TransactionStatus.VOIDED.isTerminal()).isTrue();
+        assertThat(TransactionStatus.REFUNDED.isTerminal()).isTrue();
     }
 
     @Test

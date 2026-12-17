@@ -66,6 +66,12 @@ class RouteConfigTest {
     }
 
     @Test
+    void transactionVoidAndRefundRoutesExist() {
+        List<String> ids = allRoutes().stream().map(Route::getId).toList();
+        assertThat(ids).contains("transaction-void", "transaction-refund");
+    }
+
+    @Test
     void transactionGetRouteExists() {
         List<String> ids = allRoutes().stream().map(Route::getId).toList();
         assertThat(ids).contains("transaction-get");

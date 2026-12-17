@@ -4,6 +4,7 @@ import com.creditcard.notification.domain.CardholderContact;
 import com.creditcard.notification.domain.NotificationRecord;
 import com.creditcard.notification.kafka.event.BookingConfirmedEvent;
 import com.creditcard.notification.kafka.event.FraudAlertEvent;
+import com.creditcard.notification.kafka.event.TransactionReversalEvent;
 import com.creditcard.notification.kafka.event.TransactionStatusEvent;
 import com.creditcard.notification.repository.CardholderContactRepository;
 import com.creditcard.notification.repository.NotificationRecordRepository;
@@ -89,6 +90,70 @@ public class NotificationService {
         List<NotificationRecord> records = buildPendingRecords(event.getEventId(), event.getEventType(), contact, subject, body);
         recordRepo.saveAll(records);
         dispatchRecords(records, contact, subject, body);
+    }
+
+    /**
+     * Emails the cardholder that a payment was voided or refunded. A void caused by a fraud alert is always
+     * sent (it is a security notice); other voids and refunds respect the cardholder's transaction-notification
+     * setting. A repeated event is skipped.
+     */
+    @Transactional
+    public void processReversalEvent(TransactionReversalEvent event) {
+        if (event.getEventId() == null || event.getEventType() == null || event.getPayload() == null
+                || event.getPayload().getTransactionId() == null || event.getPayload().getCardToken() == null) {
+            log.warn("Discarding reversal event with missing eventId, eventType, transactionId or cardToken");
+            return;
+        }
+
+        String key = "notif:" + event.getEventType() + ":" + event.getEventId();
+        if (processedEventRepo.insertIfAbsent(key) == 0) {
+            log.debug("Duplicate reversal event, skipping: {}", key);
+            return;
+        }
+
+        TransactionReversalEvent.Payload payload = event.getPayload();
+        Optional<CardholderContact> contactOpt = contactRepo.findById(payload.getCardToken());
+        if (contactOpt.isEmpty()) {
+            log.warn("No CardholderContact found for cardToken, skipping reversal notification");
+            return;
+        }
+
+        CardholderContact contact = contactOpt.get();
+        boolean fraud = "FRAUD".equals(payload.getReasonCode());
+        if (!fraud && !contact.isTransactionNotificationsEnabled()) {
+            log.debug("Transaction notifications disabled for card token, skipping");
+            return;
+        }
+
+        String subject = buildReversalSubject(event.getEventType(), fraud);
+        String body = buildReversalBody(event.getEventType(), fraud, last4(contact.getMaskedCardNumber()),
+                payload.getAmount(), payload.getCurrencyCode(), payload.getTransactionId());
+
+        List<NotificationRecord> records = buildPendingRecords(event.getEventId(), event.getEventType(), contact, subject, body);
+        recordRepo.saveAll(records);
+        dispatchRecords(records, contact, subject, body);
+    }
+
+    public static String buildReversalSubject(String eventType, boolean fraud) {
+        if ("TransactionRefunded".equals(eventType)) {
+            return "Payment Refunded";
+        }
+        return fraud ? "URGENT: Payment Blocked and Voided" : "Payment Voided";
+    }
+
+    public static String buildReversalBody(String eventType, boolean fraud, String last4,
+                                           java.math.BigDecimal amount, String currencyCode, String transactionId) {
+        String money = (amount == null ? "" : amount.toPlainString()) + (currencyCode == null ? "" : " " + currencyCode);
+        if ("TransactionRefunded".equals(eventType)) {
+            return "Refund issued: " + money + " back to the card ending in " + last4 + ". Reference: " + transactionId + ".";
+        }
+        if (fraud) {
+            return "We blocked a payment of " + money + " on the card ending in " + last4
+                    + " because of suspicious activity. The payment was voided and you will not be charged. "
+                    + "Reference: " + transactionId + ". Contact us immediately if this was you.";
+        }
+        return "Payment voided: " + money + " on the card ending in " + last4
+                + " will not be charged. Reference: " + transactionId + ".";
     }
 
     @Transactional

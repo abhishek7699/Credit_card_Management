@@ -1720,6 +1720,99 @@ step17_booking_service_verifies_jwt() {
     -H "Authorization: Bearer ${FRONT_DESK_JWT}" "${base}/api/v1/rooms/board"
 }
 
+# ── Step 18: Void a payment (merchant API) ────────────────────────────────────
+# A merchant submits a payment, it is AUTHORIZED, then voids it through the gateway: 200 VOIDED, a second void
+# changes nothing (still 200 VOIDED), a refund is 409 (it never settled), a front desk user is 403, the card's
+# credit comes back, and settlement records it as VOIDED so it will never be captured.
+step18_void_payment() {
+  info "Step 18 — Voiding an authorized payment"
+
+  local base="http://localhost:${GW_PORT}/api/v1/transactions" resp body code id status credit_before credit_held credit_after settle
+  resp=$(curl -s -w '\n%{http_code}' -X POST "${base}" \
+    -H "Authorization: Bearer ${MERCHANT_JWT}" -H "Content-Type: application/json" \
+    -d '{"cardNumber":"4111111111111111","cardExpiry":"12/50","cvv":"123","cardholderName":"E2E Void","amount":"10.00","currencyCode":"USD"}' 2>/dev/null)
+  code=$(echo "$resp" | tail -1)
+  id=$(echo "$resp" | sed '$d' | python3 -c "import sys,json; print(json.load(sys.stdin).get('transactionId',''))" 2>/dev/null || echo "")
+  if [[ "$code" != "201" || -z "$id" ]]; then
+    fail "Step 18 — Payment submission: expected 201 with a transactionId, got ${code}"
+    return 1
+  fi
+
+  local elapsed=0
+  while [[ $elapsed -lt 60 ]]; do
+    status=$(curl -s "${base}/${id}" -H "Authorization: Bearer ${MERCHANT_JWT}" 2>/dev/null \
+      | python3 -c "import sys,json; print(json.load(sys.stdin).get('status',''))" 2>/dev/null || echo "")
+    [[ "$status" == "AUTHORIZED" ]] && break
+    elapsed=$((elapsed + 3)); sleep 3
+  done
+  if [[ "$status" != "AUTHORIZED" ]]; then
+    fail "Step 18 — Payment ${id} did not reach AUTHORIZED (status=${status})"
+    return 1
+  fi
+
+  card_credit() {
+    run_cockroach_sql "SELECT c.available_credit FROM authorization_service.card_accounts c JOIN transaction_service.transactions t ON t.card_token = c.card_token WHERE t.id = '${id}';" \
+      2>/dev/null | tail -1 | tr -d '[:space:]'
+  }
+  credit_held=$(card_credit)
+
+  call() { curl -s -w '\n%{http_code}' -X POST "${base}/${id}/$1" -H "Authorization: Bearer $2" 2>/dev/null; }
+  status_of() { echo "$1" | sed '$d' | python3 -c "import sys,json; print(json.load(sys.stdin).get('status',''))" 2>/dev/null || echo ""; }
+
+  resp=$(call void "${MERCHANT_JWT}")
+  if [[ "$(echo "$resp" | tail -1)" == "200" && "$(status_of "$resp")" == "VOIDED" ]]; then
+    pass "Step 18 — Void returned 200 VOIDED"
+  else
+    fail "Step 18 — Void: expected 200 VOIDED, got $(echo "$resp" | tail -1) $(echo "$resp" | sed '$d')"
+  fi
+
+  resp=$(call void "${MERCHANT_JWT}")
+  if [[ "$(echo "$resp" | tail -1)" == "200" && "$(status_of "$resp")" == "VOIDED" ]]; then
+    pass "Step 18 — A second void changed nothing (200 VOIDED)"
+  else
+    fail "Step 18 — Second void: expected 200 VOIDED, got $(echo "$resp" | tail -1)"
+  fi
+
+  resp=$(call refund "${MERCHANT_JWT}")
+  if [[ "$(echo "$resp" | tail -1)" == "409" ]]; then
+    pass "Step 18 — Refund of a voided payment returned 409"
+  else
+    fail "Step 18 — Refund of a voided payment: expected 409, got $(echo "$resp" | tail -1)"
+  fi
+
+  resp=$(call void "${FRONT_DESK_JWT}")
+  if [[ "$(echo "$resp" | tail -1)" == "403" ]]; then
+    pass "Step 18 — Front desk cannot void (403)"
+  else
+    fail "Step 18 — Front desk void: expected 403, got $(echo "$resp" | tail -1)"
+  fi
+
+  elapsed=0; credit_after=""
+  while [[ $elapsed -lt 45 ]]; do
+    credit_after=$(card_credit)
+    python3 -c "import sys; sys.exit(0 if abs(float('${credit_after:-0}') - float('${credit_held:-0}') - 10.0) < 0.001 else 1)" 2>/dev/null && break
+    elapsed=$((elapsed + 3)); sleep 3
+  done
+  if python3 -c "import sys; sys.exit(0 if abs(float('${credit_after:-0}') - float('${credit_held:-0}') - 10.0) < 0.001 else 1)" 2>/dev/null; then
+    pass "Step 18 — The hold was released: available credit went ${credit_held} to ${credit_after}"
+  else
+    fail "Step 18 — Available credit did not come back (held ${credit_held}, now ${credit_after})"
+  fi
+
+  elapsed=0; settle=""
+  while [[ $elapsed -lt 45 ]]; do
+    settle=$(run_cockroach_sql "SELECT status FROM settlement_service.settlement_transactions WHERE transaction_id = '${id}';" \
+      2>/dev/null | tail -1 | tr -d '[:space:]')
+    [[ "$settle" == "VOIDED" ]] && break
+    elapsed=$((elapsed + 3)); sleep 3
+  done
+  if [[ "$settle" == "VOIDED" ]]; then
+    pass "Step 18 — Settlement recorded the payment as VOIDED (it will not be captured)"
+  else
+    fail "Step 18 — Settlement status for ${id}: expected VOIDED, got ${settle:-none}"
+  fi
+}
+
 # ── Summary ───────────────────────────────────────────────────────────────────
 print_summary() {
   echo ""
@@ -1783,6 +1876,7 @@ main() {
   step15_checkout_with_charge
   step16_online_booking_and_staff_guard
   step17_booking_service_verifies_jwt
+  step18_void_payment
 
   print_summary
 }

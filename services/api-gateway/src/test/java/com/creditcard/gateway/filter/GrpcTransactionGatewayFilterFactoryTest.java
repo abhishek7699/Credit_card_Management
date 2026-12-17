@@ -68,6 +68,114 @@ class GrpcTransactionGatewayFilterFactoryTest {
         return factory.apply(config);
     }
 
+    private GatewayFilter reverseFilter(String operation) {
+        GrpcTransactionGatewayFilterFactory.Config config = new GrpcTransactionGatewayFilterFactory.Config();
+        config.setOperation(operation);
+        return factory.apply(config);
+    }
+
+    private MockServerWebExchange post(String path, String role, String merchantId) {
+        MockServerHttpRequest.BaseBuilder<?> request = MockServerHttpRequest.post(path).header("X-User-Role", role);
+        if (merchantId != null) {
+            request = request.header("X-Merchant-Id", merchantId);
+        }
+        return MockServerWebExchange.from(request.build());
+    }
+
+    private void owner(String merchantId) {
+        when(stub.getTransaction(any())).thenReturn(Futures.immediateFuture(
+                GetTransactionResponse.newBuilder().setTransactionId("txn-001").setMerchantId(merchantId).build()));
+    }
+
+    // ── VOID / REFUND ─────────────────────────────────────────────────────────
+
+    @Test
+    void void_owningMerchant_returns200WithTheNewStatus() {
+        owner("merchant-001");
+        when(stub.voidTransaction(any())).thenReturn(Futures.immediateFuture(
+                com.creditcard.transaction.grpc.v1.TransactionActionResponse.newBuilder()
+                        .setTransactionId("txn-001").setStatus("VOIDED").build()));
+        MockServerWebExchange exchange = post("/api/v1/transactions/txn-001/void", "MERCHANT", "merchant-001");
+
+        StepVerifier.create(reverseFilter("VOID").filter(exchange, chain)).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(exchange.getResponse().getBodyAsString().block()).contains("txn-001").contains("VOIDED");
+    }
+
+    @Test
+    void refund_admin_onAnyMerchantsPayment_returns200() {
+        owner("merchant-009");
+        when(stub.refundTransaction(any())).thenReturn(Futures.immediateFuture(
+                com.creditcard.transaction.grpc.v1.TransactionActionResponse.newBuilder()
+                        .setTransactionId("txn-001").setStatus("REFUNDED").build()));
+        MockServerWebExchange exchange = post("/api/v1/transactions/txn-001/refund", "ADMIN", null);
+
+        StepVerifier.create(reverseFilter("REFUND").filter(exchange, chain)).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(exchange.getResponse().getBodyAsString().block()).contains("REFUNDED");
+    }
+
+    @Test
+    void void_anotherMerchantsPayment_returns403_andNeverCallsVoid() {
+        owner("merchant-002");
+        MockServerWebExchange exchange = post("/api/v1/transactions/txn-001/void", "MERCHANT", "merchant-001");
+
+        StepVerifier.create(reverseFilter("VOID").filter(exchange, chain)).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        verify(stub, never()).voidTransaction(any());
+    }
+
+    @Test
+    void void_aPaymentWithNoMerchant_isNotAMerchantsToVoid() {
+        owner("");
+        MockServerWebExchange exchange = post("/api/v1/transactions/txn-001/void", "MERCHANT", "merchant-001");
+
+        StepVerifier.create(reverseFilter("VOID").filter(exchange, chain)).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
+    void void_wrongState_returns409WithTheReason() {
+        owner("merchant-001");
+        when(stub.voidTransaction(any())).thenReturn(Futures.immediateFailedFuture(Status.FAILED_PRECONDITION
+                .withDescription("Cannot void transaction txn-001: status is SETTLED, AUTHORIZED is required")
+                .asRuntimeException()));
+        MockServerWebExchange exchange = post("/api/v1/transactions/txn-001/void", "MERCHANT", "merchant-001");
+
+        StepVerifier.create(reverseFilter("VOID").filter(exchange, chain)).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(exchange.getResponse().getBodyAsString().block()).contains("AUTHORIZED is required");
+    }
+
+    @Test
+    void refund_wrongStateWithNoDescription_returns409WithADefaultMessage() {
+        owner("merchant-001");
+        when(stub.refundTransaction(any())).thenReturn(
+                Futures.immediateFailedFuture(Status.FAILED_PRECONDITION.asRuntimeException()));
+        MockServerWebExchange exchange = post("/api/v1/transactions/txn-001/refund", "MERCHANT", "merchant-001");
+
+        StepVerifier.create(reverseFilter("REFUND").filter(exchange, chain)).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(exchange.getResponse().getBodyAsString().block()).contains("not in a state");
+    }
+
+    @Test
+    void void_unknownPayment_returns404() {
+        when(stub.getTransaction(any())).thenReturn(Futures.immediateFailedFuture(
+                Status.NOT_FOUND.withDescription("Transaction not found").asRuntimeException()));
+        MockServerWebExchange exchange = post("/api/v1/transactions/txn-404/void", "ADMIN", null);
+
+        StepVerifier.create(reverseFilter("VOID").filter(exchange, chain)).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
     // ── INITIATE ──────────────────────────────────────────────────────────────
 
     @Test
