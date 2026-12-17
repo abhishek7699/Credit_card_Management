@@ -123,6 +123,21 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      # ── Dev-login demo passwords: random per run, never committed. docker-compose.yml,
+      #    scripts/e2e-test.sh and the live Playwright specs all read these from the job env. ──
+      - name: Generate demo-user passwords
+        run: |
+          for role in FRONT_DESK HOUSEKEEPING ADMIN MERCHANT; do
+            pw="$(openssl rand -hex 16)"
+            echo "::add-mask::${pw}"
+            echo "DEMO_${role}_PASSWORD=${pw}" >> "$GITHUB_ENV"
+          done
+
+      - name: Test the dev login (wrong password is 401)
+        run: |
+          python3 -m pip install --quiet cryptography
+          python3 -m unittest scripts/test_dev_auth_mock.py
+
       # ── 2. JDK 17 ────────────────────────────────────────────────────────────
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -222,6 +237,17 @@ jobs:
       - name: Dump api-gateway and transaction-service logs on e2e failure
         if: failure()
         run: docker compose logs api-gateway transaction-service --tail=100
+
+      # The standing auth-mock (restored by the e2e script's cleanup) must reject a wrong password and
+      # accept the right one.
+      - name: Dev login checks (wrong password 401, right password 200)
+        run: |
+          login() { curl -s -o /dev/null -w '%{http_code}' -X POST localhost:9000/dev/login \
+            -H 'Content-Type: application/json' -d "{\"role\":\"FRONT_DESK\",\"password\":\"$1\"}"; }
+          wrong=$(login "not-the-password")
+          right=$(login "${DEMO_FRONT_DESK_PASSWORD}")
+          echo "wrong=${wrong} right=${right}"
+          [ "${wrong}" = "401" ] && [ "${right}" = "200" ]
 
       # ── Playwright smoke test (layer 2d) — reuses this job's already-running
       #    stack instead of standing up a second one. scripts/e2e-test.sh's own

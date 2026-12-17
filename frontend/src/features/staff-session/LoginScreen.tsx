@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useAppDispatch } from '../../store';
 import { useStaffLoginMutation } from './staffAuthApi';
 import { login } from './staffSessionSlice';
-import { alertError, btnPrimary, fieldLabel } from '../../components/ui';
+import { alertError, btnPrimary, fieldLabel, input } from '../../components/ui';
 import type { StaffRole } from '../../types/staff';
 
 const ROLES: { value: StaffRole; label: string }[] = [
@@ -14,12 +14,15 @@ const ROLES: { value: StaffRole; label: string }[] = [
 export function LoginScreen() {
   const dispatch = useAppDispatch();
   const [role, setRole] = useState<StaffRole>('FRONT_DESK');
-  const [staffLogin, { isLoading, isError }] = useStaffLoginMutation();
+  const [password, setPassword] = useState('');
+  const [staffLogin, { isLoading, isError, error }] = useStaffLoginMutation();
+  // The login service answers 401 for a wrong password; anything else is a connection problem.
+  const wrongPassword = isError && (error as { status?: number } | undefined)?.status === 401;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     try {
-      const result = await staffLogin(role).unwrap();
+      const result = await staffLogin({ role, password }).unwrap();
       dispatch(login({ role, token: result.token }));
     } catch {
       // isError is managed by RTK Query; nothing else to do here.
@@ -35,7 +38,9 @@ export function LoginScreen() {
 
       {isError && (
         <div role="alert" className={alertError}>
-          Sign-in didn&apos;t work. Check your connection and tap Sign In again.
+          {wrongPassword
+            ? 'Wrong password for that role. Check it and tap Sign In again.'
+            : "Sign-in didn't work. Check your connection and tap Sign In again."}
         </div>
       )}
 
@@ -59,6 +64,21 @@ export function LoginScreen() {
             </label>
           ))}
         </fieldset>
+
+        <div>
+          <label htmlFor="staff-password" className={fieldLabel}>
+            Password
+          </label>
+          <input
+            id="staff-password"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className={input}
+          />
+        </div>
 
         <button type="submit" disabled={isLoading} className={btnPrimary}>
           {isLoading ? 'Signing in…' : 'Sign In'}

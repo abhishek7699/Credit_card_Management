@@ -1682,6 +1682,44 @@ sys.exit(0 if e.get('arrivingBookingSource') == 'ONLINE' else 1)
   fi
 }
 
+# ── Step 17: booking-service checks the JWT itself (bypassing the gateway) ─────
+# booking-service is published on :8093 in compose. A caller that skips api-gateway must still be
+# stopped: no token, a role header with no token, or a token signed by some other key is 401; a valid
+# token with the wrong role is 403 (and a role header cannot upgrade it); the right role gets through.
+step17_booking_service_verifies_jwt() {
+  if [[ "${TARGET}" == "kind" ]]; then
+    skip "Step 17 — booking-service has no k8s manifests yet; compose-only"
+    return 0
+  fi
+
+  local base="http://localhost:8093" http_code forged_dir forged_jwt
+  forged_dir=$(mktemp -d)
+  openssl genrsa -out "${forged_dir}/private.pem" 2048 >/dev/null 2>&1
+  forged_jwt=$(E2E_KEY_DIR="${forged_dir}" make_jwt "attacker" "ROLE_ADMIN" "")
+  rm -rf "${forged_dir}"
+
+  check_status() {
+    local label=$1 expected=$2
+    shift 2
+    http_code=$(curl -s -o /dev/null -w '%{http_code}' "$@" 2>/dev/null)
+    if [[ "$http_code" == "$expected" ]]; then
+      pass "Step 17 — booking-service direct: ${label} returns ${expected}"
+    else
+      fail "Step 17 — booking-service direct: ${label}: expected ${expected}, got ${http_code}"
+    fi
+  }
+
+  check_status "no token" 401 "${base}/api/v1/rooms/board"
+  check_status "X-User-Role: ADMIN header, no token" 401 -H "X-User-Role: ADMIN" "${base}/api/v1/rooms/board"
+  check_status "token signed by another key (claims ADMIN)" 401 \
+    -H "Authorization: Bearer ${forged_jwt}" "${base}/api/v1/rooms/board"
+  check_status "housekeeping token on POST /bookings (header claims ADMIN)" 403 \
+    -X POST -H "Authorization: Bearer ${HOUSEKEEPING_JWT}" -H "X-User-Role: ADMIN" \
+    -H "Content-Type: application/json" -d '{}' "${base}/api/v1/bookings"
+  check_status "front desk token on the board" 200 \
+    -H "Authorization: Bearer ${FRONT_DESK_JWT}" "${base}/api/v1/rooms/board"
+}
+
 # ── Summary ───────────────────────────────────────────────────────────────────
 print_summary() {
   echo ""
@@ -1744,6 +1782,7 @@ main() {
   step14_room_board_lifecycle
   step15_checkout_with_charge
   step16_online_booking_and_staff_guard
+  step17_booking_service_verifies_jwt
 
   print_summary
 }

@@ -5,10 +5,15 @@ interface LoginResponse {
   token: string;
 }
 
+export interface StaffCredentials {
+  role: StaffRole;
+  password: string;
+}
+
 export const staffAuthApi = api.injectEndpoints({
   endpoints: (build) => ({
-    staffLogin: build.mutation<LoginResponse, StaffRole>({
-      query: (role) => ({ url: '/dev/login', method: 'POST', body: { role } }),
+    staffLogin: build.mutation<LoginResponse, StaffCredentials>({
+      query: ({ role, password }) => ({ url: '/dev/login', method: 'POST', body: { role, password } }),
     }),
   }),
 });

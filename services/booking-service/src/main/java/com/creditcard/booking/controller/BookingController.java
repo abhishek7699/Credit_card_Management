@@ -13,6 +13,7 @@ import com.creditcard.booking.exception.InvalidIdempotencyKeyException;
 import com.creditcard.booking.service.BookingService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -33,8 +34,6 @@ public class BookingController {
     static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
     /** Matches the idempotency_keys.idempotency_key column width. */
     static final int MAX_IDEMPOTENCY_KEY_LENGTH = 255;
-    /** Set by the gateway from the verified JWT (it overwrites any client-sent value). */
-    static final String ROLE_HEADER = "X-User-Role";
 
     private final BookingService bookingService;
 
@@ -49,10 +48,10 @@ public class BookingController {
     @ResponseStatus(HttpStatus.CREATED)
     public BookingDetailResponse create(
             @RequestHeader(value = IDEMPOTENCY_KEY_HEADER, required = false) String idempotencyKey,
-            @RequestHeader(value = ROLE_HEADER, required = false) String role,
+            Authentication authentication,
             @Valid @RequestBody BookingRequest request) {
         Booking booking = bookingService.createConfirmedBooking(normalize(idempotencyKey), request);
-        return toDetailResponse(booking, role);
+        return toDetailResponse(booking, authentication);
     }
 
     /** A blank header counts as absent, so it behaves exactly like no header at all. */
@@ -67,16 +66,14 @@ public class BookingController {
     }
 
     @GetMapping("/{id}")
-    public BookingDetailResponse get(@PathVariable UUID id,
-                                     @RequestHeader(value = ROLE_HEADER, required = false) String role) {
-        return toDetailResponse(bookingService.getById(id), role);
+    public BookingDetailResponse get(@PathVariable UUID id, Authentication authentication) {
+        return toDetailResponse(bookingService.getById(id), authentication);
     }
 
     /** FR-005/FR-006 (layer 2b), front-desk only (enforced at the gateway). */
     @PostMapping("/{id}/check-in")
-    public BookingDetailResponse checkIn(@PathVariable UUID id,
-                                         @RequestHeader(value = ROLE_HEADER, required = false) String role) {
-        return toDetailResponse(bookingService.checkIn(id), role);
+    public BookingDetailResponse checkIn(@PathVariable UUID id, Authentication authentication) {
+        return toDetailResponse(bookingService.checkIn(id), authentication);
     }
 
     /**
@@ -87,10 +84,10 @@ public class BookingController {
      */
     @PostMapping("/{id}/check-out")
     public BookingDetailResponse checkOut(@PathVariable UUID id,
-                                           @RequestHeader(value = ROLE_HEADER, required = false) String role,
+                                           Authentication authentication,
                                            @Valid @RequestBody(required = false) CheckOutRequest request) {
         CardDetails card = request != null ? request.card() : null;
-        return toDetailResponse(bookingService.checkOut(id, card), role);
+        return toDetailResponse(bookingService.checkOut(id, card), authentication);
     }
 
     /** The itemized checkout bill: cost-coded lines, subtotal, taxes and grand total, all worked out here.
@@ -113,14 +110,15 @@ public class BookingController {
         return bookingService.getCharges(id).stream().map(this::toChargeResponse).toList();
     }
 
-    /** Roles that may see a guest's ID last 4 and date of birth. Anything else -- housekeeping, no role
-     *  header, an unknown role -- does not (fail closed). */
-    private static boolean canSeeIdentity(String role) {
-        return "FRONT_DESK".equals(role) || "ADMIN".equals(role);
+    /** Roles that may see a guest's ID last 4 and date of birth, read from the verified token's authorities.
+     *  Anything else -- housekeeping, no authentication, an unknown role -- does not (fail closed). */
+    private static boolean canSeeIdentity(Authentication authentication) {
+        return authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_FRONT_DESK".equals(a.getAuthority()) || "ROLE_ADMIN".equals(a.getAuthority()));
     }
 
-    private BookingDetailResponse toDetailResponse(Booking booking, String role) {
-        boolean identity = canSeeIdentity(role);
+    private BookingDetailResponse toDetailResponse(Booking booking, Authentication authentication) {
+        boolean identity = canSeeIdentity(authentication);
         List<ChargeResponse> charges = bookingService.getCharges(booking.getId()).stream()
                 .map(this::toChargeResponse)
                 .toList();

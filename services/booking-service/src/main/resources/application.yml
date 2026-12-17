@@ -35,6 +35,12 @@ spring:
 server:
   port: 8080
 
+# Staff routes need a JWT signed by the auth service (same JWKS and issuer as api-gateway). The role is read
+# from the token's "authorities" claim; a role header is never trusted.
+auth:
+  jwks-uri: ${AUTH_SERVICE_JWKS_URI:http://auth-service:9000/.well-known/jwks.json}
+  issuer: ${AUTH_SERVICE_ISSUER:http://auth-service:9000}
+
 management:
   server:
     port: 8092

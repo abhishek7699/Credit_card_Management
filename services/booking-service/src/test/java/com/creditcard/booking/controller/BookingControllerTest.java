@@ -39,7 +39,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(BookingController.class)
+@org.springframework.context.annotation.Import(com.creditcard.booking.security.SecurityConfig.class)
+@org.springframework.security.test.context.support.WithMockUser(authorities = "ROLE_ADMIN")
 class BookingControllerTest {
+
+    @MockBean
+    private org.springframework.security.oauth2.jwt.JwtDecoder jwtDecoder;
 
     @Autowired
     private MockMvc mockMvc;
@@ -249,25 +254,30 @@ class BookingControllerTest {
         org.assertj.core.api.Assertions.assertThat(response).doesNotContain("2015");
     }
 
+    /** The role comes from the verified token's authorities, never a header. */
+    private static org.springframework.test.web.servlet.request.RequestPostProcessor asRole(String role) {
+        return org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt()
+                .authorities(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + role));
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"FRONT_DESK", "ADMIN"})
     void getById_frontDeskAndAdmin_seeLast4AndDateOfBirth(String role) throws Exception {
         UUID bookingId = UUID.randomUUID();
         when(bookingService.getById(bookingId)).thenReturn(confirmedBooking(UUID.randomUUID()));
 
-        mockMvc.perform(get("/api/v1/bookings/" + bookingId).header("X-User-Role", role))
+        mockMvc.perform(get("/api/v1/bookings/" + bookingId).with(asRole(role)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.govIdLast4").value("1234"))
                 .andExpect(jsonPath("$.dateOfBirth").value("1990-05-17"));
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"HOUSEKEEPING", "MERCHANT", ""})
-    void getById_housekeepingAndAnyOtherRole_neverSeeLast4OrDateOfBirth(String role) throws Exception {
+    @Test
+    void getById_housekeeping_neverSeesLast4OrDateOfBirth() throws Exception {
         UUID bookingId = UUID.randomUUID();
         when(bookingService.getById(bookingId)).thenReturn(confirmedBooking(UUID.randomUUID()));
 
-        String body = mockMvc.perform(get("/api/v1/bookings/" + bookingId).header("X-User-Role", role))
+        String body = mockMvc.perform(get("/api/v1/bookings/" + bookingId).with(asRole("HOUSEKEEPING")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.firstName").value("Jane"))
                 .andExpect(jsonPath("$.govIdLast4").value(nullValue()))
@@ -277,21 +287,10 @@ class BookingControllerTest {
     }
 
     @Test
-    void getById_withNoRoleHeader_failsClosed() throws Exception {
-        UUID bookingId = UUID.randomUUID();
-        when(bookingService.getById(bookingId)).thenReturn(confirmedBooking(UUID.randomUUID()));
-
-        mockMvc.perform(get("/api/v1/bookings/" + bookingId))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.govIdLast4").value(nullValue()))
-                .andExpect(jsonPath("$.dateOfBirth").value(nullValue()));
-    }
-
-    @Test
     void create_asFrontDesk_returnsIdentityInTheResponse() throws Exception {
         when(bookingService.createConfirmedBooking(any(), any())).thenReturn(confirmedBooking(UUID.randomUUID()));
 
-        mockMvc.perform(post("/api/v1/bookings").header("X-User-Role", "FRONT_DESK")
+        mockMvc.perform(post("/api/v1/bookings").with(asRole("FRONT_DESK"))
                         .contentType(MediaType.APPLICATION_JSON).content(bookingRequestJson(UUID.randomUUID())))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.govIdLast4").value("1234"));

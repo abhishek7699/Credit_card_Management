@@ -69,6 +69,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
+@org.springframework.security.test.context.support.WithMockUser(authorities = "ROLE_FRONT_DESK")
 @EmbeddedKafka(partitions = 1, topics = {"transaction.status.updated"}, bootstrapServersProperty = "spring.kafka.bootstrap-servers")
 @Testcontainers
 @ActiveProfiles("test")
@@ -298,7 +299,11 @@ class CheckoutRejectionFlowIT {
         try {
             java.util.concurrent.Callable<Integer> click = () -> {
                 go.await();
+                // @WithMockUser is thread-local and these run on pool threads, so each click carries its own identity.
                 return mockMvc.perform(post("/api/v1/bookings/{id}/check-out", booking.getId())
+                                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                                        .user("front-desk").authorities(
+                                                new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_FRONT_DESK")))
                                 .contentType(MediaType.APPLICATION_JSON).content(checkOutBody(GOOD_CARD)))
                         .andReturn().getResponse().getStatus();
             };
