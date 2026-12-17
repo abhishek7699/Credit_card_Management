@@ -253,9 +253,10 @@ class ApiGatewayIntegrationTest {
     // ── Group 2: RBAC ──────────────────────────────────────────────────────────
 
     // ── Void / refund routes: roles, merchant isolation, 409 ──────────────────
+    // Named group2_* so they run (in method-name order) before group5_*, which opens the transaction circuit breaker.
 
     @Test
-    void void_asTheOwningMerchant_returns200Voided() {
+    void group2_6_void_asTheOwningMerchant_returns200Voided() {
         webClient.post().uri("/api/v1/transactions/" + FIXED_TX_ID + "/void")
                 .header(HttpHeaders.AUTHORIZATION, merchantToken("merchant-001"))
                 .exchange()
@@ -264,7 +265,7 @@ class ApiGatewayIntegrationTest {
     }
 
     @Test
-    void void_asAnAdmin_returns200() {
+    void group2_7_void_asAnAdmin_returns200() {
         webClient.post().uri("/api/v1/transactions/" + FIXED_TX_ID + "/void")
                 .header(HttpHeaders.AUTHORIZATION, adminToken("admin-void"))
                 .exchange()
@@ -272,7 +273,7 @@ class ApiGatewayIntegrationTest {
     }
 
     @Test
-    void void_asAnotherMerchant_returns403() {
+    void group2_8_void_asAnotherMerchant_returns403() {
         webClient.post().uri("/api/v1/transactions/" + FIXED_TX_ID + "/void")
                 .header(HttpHeaders.AUTHORIZATION, merchantToken("merchant-002"))
                 .exchange()
@@ -280,7 +281,7 @@ class ApiGatewayIntegrationTest {
     }
 
     @Test
-    void voidAndRefund_asFrontDeskOrSupport_return403() {
+    void group2_9_voidAndRefund_asFrontDeskOrSupport_return403() {
         for (String role : List.of("FRONT_DESK", "HOUSEKEEPING", "SUPPORT")) {
             webClient.post().uri("/api/v1/transactions/" + FIXED_TX_ID + "/void")
                     .header(HttpHeaders.AUTHORIZATION, roleToken(role))
@@ -292,7 +293,7 @@ class ApiGatewayIntegrationTest {
     }
 
     @Test
-    void voidAndRefund_withNoToken_return401() {
+    void group2_91_voidAndRefund_withNoToken_return401() {
         webClient.post().uri("/api/v1/transactions/" + FIXED_TX_ID + "/void")
                 .exchange().expectStatus().isUnauthorized();
         webClient.post().uri("/api/v1/transactions/" + FIXED_TX_ID + "/refund")
@@ -300,7 +301,7 @@ class ApiGatewayIntegrationTest {
     }
 
     @Test
-    void refund_ofAPaymentThatIsNotSettled_returns409WithTheReason() {
+    void group2_92_refund_ofAPaymentThatIsNotSettled_returns409WithTheReason() {
         webClient.post().uri("/api/v1/transactions/" + FIXED_TX_ID + "/refund")
                 .header(HttpHeaders.AUTHORIZATION, merchantToken("merchant-001"))
                 .exchange()
