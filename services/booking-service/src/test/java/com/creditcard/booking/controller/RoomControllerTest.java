@@ -31,7 +31,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 
 @WebMvcTest(RoomController.class)
+@org.springframework.context.annotation.Import(com.creditcard.booking.security.SecurityConfig.class)
+@org.springframework.security.test.context.support.WithMockUser(authorities = "ROLE_ADMIN")
 class RoomControllerTest {
+
+    @MockBean
+    private org.springframework.security.oauth2.jwt.JwtDecoder jwtDecoder;
 
     @Autowired
     private MockMvc mockMvc;

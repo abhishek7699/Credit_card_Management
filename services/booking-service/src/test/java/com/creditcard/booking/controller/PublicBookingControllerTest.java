@@ -33,7 +33,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(PublicBookingController.class)
+@org.springframework.context.annotation.Import(com.creditcard.booking.security.SecurityConfig.class)
 class PublicBookingControllerTest {
+
+    /** Satisfies the resource-server config; these routes are public, so no token is ever sent or decoded. */
+    @MockBean
+    private org.springframework.security.oauth2.jwt.JwtDecoder jwtDecoder;
 
     private static final String VALID_BOOKING = """
             {"roomId":"%s","checkIn":"2030-01-10","checkOut":"2030-01-12",

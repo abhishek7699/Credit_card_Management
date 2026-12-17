@@ -93,9 +93,13 @@ function booking(bookingId: string, roomId: string, status: string, balanceDue: 
 }
 
 async function mockApi(page: Page, options: { board?: unknown; boardStatus?: number; boardDelayMs?: number } = {}) {
-  await page.route('**/dev/login', (route: Route) =>
-    route.fulfill({ json: { token: 'test-token' } }),
-  );
+  // Like the real dev login: a token only with a password, 401 without one.
+  await page.route('**/dev/login', (route: Route) => {
+    const body = route.request().postDataJSON() as { password?: string } | null;
+    return body?.password
+      ? route.fulfill({ json: { token: 'test-token' } })
+      : route.fulfill({ status: 401, json: { error: 'invalid credentials' } });
+  });
   await page.route('**/api/v1/rooms/board', async (route: Route) => {
     if (options.boardDelayMs) await new Promise((r) => setTimeout(r, options.boardDelayMs));
     if (options.boardStatus) return route.fulfill({ status: options.boardStatus, json: { message: 'down' } });
@@ -134,6 +138,15 @@ test('login screen', async ({ page }) => {
   await page.goto('/staff');
   await expect(page.getByText('Staff Sign In')).toBeVisible();
   await shot(page, '01-login.png');
+});
+
+test('sign in sends the password and reaches the board', async ({ page }) => {
+  await mockApi(page);
+  await page.goto('/staff');
+  await page.getByLabel('Front Desk').check();
+  await page.getByLabel('Password').fill('mock-password');
+  await page.getByRole('button', { name: 'Sign In' }).click();
+  await expect(page.getByTestId('room-101')).toBeVisible();
 });
 
 test('room board', async ({ page }) => {

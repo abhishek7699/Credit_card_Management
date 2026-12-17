@@ -16,6 +16,10 @@ test('login, book a room, confirm, check in, board shows OCCUPIED', async ({ pag
 
   await expect(page.getByText('Staff Sign In')).toBeVisible();
   await page.getByLabel('Front Desk').check();
+  // The dev login needs the demo password from .env (CI generates one per run); never hard-coded here.
+  const password = process.env['DEMO_FRONT_DESK_PASSWORD'];
+  if (!password) throw new Error('Set DEMO_FRONT_DESK_PASSWORD (the value in .env) to run the live staff spec');
+  await page.getByLabel('Password').fill(password);
   await page.getByRole('button', { name: 'Sign In' }).click();
 
   // Both the sidebar's nav link and the page's own heading say "Room Board" —

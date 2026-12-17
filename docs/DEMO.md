@@ -4,7 +4,7 @@ One guest booking, followed through the whole system. Needs Docker, Java 17, Nod
 
 ## 1. Start
 ```bash
-cp .env.example .env     # then add the 4 MASTERCARD_DEV_* values (sandbox keys, .p12 outside the repo): docs/CARD_VALIDATION.md
+cp .env.example .env     # then set the 4 DEMO_*_PASSWORD values (dev login), and add the 4 MASTERCARD_DEV_* values (sandbox keys, .p12 outside the repo): docs/CARD_VALIDATION.md
 ./gradlew assemble -x test
 docker compose -f docker-compose.yml -f docker-compose.card-validation-dev.yml --profile dev up -d --build
 until curl -sf localhost:8088/actuator/health >/dev/null && curl -sf localhost:8092/actuator/health >/dev/null; do sleep 3; done
@@ -25,7 +25,7 @@ docker compose logs transaction-service | grep "Card validation"   # MATCHED ref
 ```
 
 ## 3. Staff handles the stay
-Open http://localhost:5173/staff, choose **Front Desk**, Sign in. The room shows an **ONLINE** badge.
+Open http://localhost:5173/staff, choose **Front Desk**, enter `DEMO_FRONT_DESK_PASSWORD` from your `.env`, Sign in. The room shows an **ONLINE** badge.
 1. Click the room, **Check In**.
 2. **Add Charge**: e.g. Minibar, 42.50.
 3. **Charge and Check Out** with the seeded card `4111111111111111`, `12/30`, CVV `123`, any name. The room turns Dirty.
@@ -39,7 +39,8 @@ Open http://localhost:5173/staff, choose **Front Desk**, Sign in. The room shows
 ## 5. Settlement and reporting
 ```bash
 docker compose exec -T settlement-service curl -s -X POST localhost:8080/internal/settlement/trigger   # prints a batchId
-TOKEN=$(curl -s -X POST localhost:9000/dev/login -H 'Content-Type: application/json' -d '{"role":"ADMIN"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+set -a; source .env; set +a   # the dev login below needs DEMO_ADMIN_PASSWORD
+TOKEN=$(curl -s -X POST localhost:9000/dev/login -H 'Content-Type: application/json' -d "{\"role\":\"ADMIN\",\"password\":\"$DEMO_ADMIN_PASSWORD\"}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
 curl -s localhost:8087/api/v1/reporting/settlements/<batchId> -H "Authorization: Bearer $TOKEN"
 ```
 Wait a few seconds after the trigger. The batch shows `COMPLETED`, the totals, and `"acquirerName":"Chase"`.
@@ -85,7 +86,7 @@ To decline a different card, set `MOCK_DECLINE_PAN` before `up`.
 
 Try both paths through the API (the gateway API is port 8087; 8088 is its management port):
 ```bash
-TOKEN=$(curl -s -X POST localhost:9000/dev/login -H 'Content-Type: application/json' -d '{"role":"MERCHANT"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+TOKEN=$(curl -s -X POST localhost:9000/dev/login -H 'Content-Type: application/json' -d "{\"role\":\"MERCHANT\",\"password\":\"$DEMO_MERCHANT_PASSWORD\"}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
 for PAN in 4111111111111111 4000000000000002; do
   curl -s -X POST localhost:8087/api/v1/transactions -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -d "{\"cardNumber\":\"$PAN\",\"cardExpiry\":\"12/30\",\"cvv\":\"123\",\"cardholderName\":\"Mock Demo\",\"amount\":\"10.00\",\"currencyCode\":\"USD\"}"; echo

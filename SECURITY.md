@@ -32,14 +32,24 @@ real identity provider, and neither must ever be exposed outside local dev/CI:
   `auth-service`) is a **standing** version of the same idea, for the staff
   frontend's dev-only login screen (layer 2d): it generates its own RSA keypair when
   the container starts, serves the same JWKS shape, and exposes `POST /dev/login`
-  — given `{"role": "FRONT_DESK"|"HOUSEKEEPING"|"ADMIN"}`, it signs and returns a JWT for
-  that role with **no password, credential, or identity check of any kind**. It
+  — given `{"role": "FRONT_DESK"|"HOUSEKEEPING"|"ADMIN"|"MERCHANT", "password": "..."}`, it
+  signs and returns a JWT for that role, and answers 401 for a wrong or missing password.
+  Each role has one demo user whose password comes from `.env` (`DEMO_<ROLE>_PASSWORD`, see
+  `.env.example`); only a salted scrypt hash is held in memory, and the mock refuses to start
+  if any of them is unset. It is still a dev tool, not an identity provider. It
   stays up for as long as the compose stack does; the e2e script's own container
   (above) force-recreates/removes anything named `auth-service` regardless, so the
   two never actually run at the same time despite sharing a name.
 
-Both accept any role claim asked of them and must never be reachable from anywhere
-but a developer's own machine or CI.
+The e2e mock accepts any role claim asked of it, and the standing mock is only as strong as
+the demo passwords in `.env`; neither must ever be reachable from anywhere but a developer's
+own machine or CI.
+
+**booking-service verifies the JWT itself.** It checks the signature (same JWKS as api-gateway),
+expiry and issuer, and reads the role from the token's `authorities` claim. The `X-User-Role`
+header is ignored. A staff route with no or an invalid token is 401, the wrong role is 403, and
+only the three guest routes (`/api/v1/public/availability`, `/estimate`, `POST /bookings`) are
+public. Reaching booking-service directly (published on :8093 in compose) therefore gains nothing.
 
 ## Local environment variables
 

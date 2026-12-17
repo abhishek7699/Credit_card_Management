@@ -78,7 +78,7 @@ attempt failed. Staff still see the message, and the sweep settles the attempt b
 
 ### See it in Postman (needs the sandbox keys, started with the overlay as above)
 
-1. `POST http://localhost:9000/dev/login`, body `{"role":"MERCHANT"}`. Copy `token`.
+1. `POST http://localhost:9000/dev/login`, body `{"role":"MERCHANT","password":"<DEMO_MERCHANT_PASSWORD from .env>"}`. Copy `token`.
 2. `POST http://localhost:8087/api/v1/transactions` with header `Authorization: Bearer <token>`, `Content-Type: application/json`:
    ```json
    {"cardNumber":"5102589999999913","cardExpiry":"10/50","cvv":"123","cardholderName":"Jane Candy-Smith","amount":"25.00","currencyCode":"USD"}

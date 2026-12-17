@@ -17,7 +17,7 @@ room for its photo gallery and full details, and book beside a price summary. Th
 only checked with Mastercard Account Validation to guarantee a pay-later booking. The system keeps
 the verdict, Mastercard's reference and the last 4 digits, never the card number or CVC.
 
-**Staff app** (`/staff`, role-picker dev login). Front desk see a room board coloured by status,
+**Staff app** (`/staff`, dev login: pick a role and enter its demo password from `.env`). Front desk see a room board coloured by status,
 check guests in, add charges (minibar, room service), and check out; checkout charges the balance
 through the payment core. Housekeeping and admin change a room's status between clean, dirty and maintenance (front desk can see it but not change it; the gateway enforces this). A room can be booked for today only if it is clean; for a later date it can be dirty but not under maintenance. Bookings made online carry an
 **ONLINE** badge.
@@ -162,7 +162,7 @@ The full walkthrough, from a guest booking to settlement and housekeeping, is in
 [docs/DEMO.md](docs/DEMO.md). The short version:
 
 ```bash
-cp .env.example .env          # dev-only defaults, see SECURITY.md
+cp .env.example .env          # dev-only defaults, see SECURITY.md; set the DEMO_*_PASSWORD values (dev login)
 ./gradlew assemble -x test    # the Dockerfiles copy the built jars
 docker compose --profile dev up -d --build    # adds Zipkin and a seeded test card
 cd frontend && npm install && npm run dev     # http://localhost:5173 (guest), /staff (staff)
@@ -292,7 +292,7 @@ with the cluster up, repeatedly, until it recovered on its own.
 - Payments go through the built-in simulator. The Mastercard Gateway processor is built but off.
 - The acquirer name ("Chase") on a settlement batch is a display label. There is no bank connection.
 - No refunds, voids or reversals. A settled transaction stays settled.
-- Staff login is a dev-only role picker (`auth-mock`); real auth is on the backlog.
+- Staff login is a dev-only mock (`auth-mock`): one demo user per role, password from `.env` (`DEMO_*_PASSWORD`). Real auth is on the backlog.
 - Local e2e runs reuse the same Docker volumes, so room and booking state carries over between runs.
 - The staff-app screenshots predate the room-status roles change.
 

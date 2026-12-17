@@ -105,6 +105,12 @@ services:
     command: ["sh", "-c", "pip install --quiet --disable-pip-version-check --root-user-action=ignore cryptography && python3 /app/dev-auth-mock.py"]
     volumes:
       - ./scripts/dev-auth-mock.py:/app/dev-auth-mock.py:ro
+    # One demo user per role. Values come from .env (see .env.example); the mock refuses to start without them.
+    environment:
+      DEMO_FRONT_DESK_PASSWORD: ${DEMO_FRONT_DESK_PASSWORD:-}
+      DEMO_HOUSEKEEPING_PASSWORD: ${DEMO_HOUSEKEEPING_PASSWORD:-}
+      DEMO_MERCHANT_PASSWORD: ${DEMO_MERCHANT_PASSWORD:-}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-}
     ports:
       - "9000:9000"
 
@@ -294,6 +300,8 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       TRANSACTION_SERVICE_GRPC_ADDRESS: static://transaction-service:9090
+      # booking-service checks the staff JWT itself, against the same JWKS as api-gateway
+      AUTH_SERVICE_JWKS_URI: http://auth-service:9000/.well-known/jwks.json
       TRACING_SAMPLING_PROBABILITY: "1.0"
       ZIPKIN_ENDPOINT: "http://zipkin:9411/api/v2/spans"
 
