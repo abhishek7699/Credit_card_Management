@@ -48,6 +48,14 @@ public final class ProcessorDecision {
         return new ProcessorDecision(ProcessorOutcome.TIMED_OUT_SKIPPED, null, null, null);
     }
 
+    public static ProcessorDecision refunded() {
+        return new ProcessorDecision(ProcessorOutcome.REFUNDED, null, null, null);
+    }
+
+    public static ProcessorDecision refundRejected(String reasonCode) {
+        return new ProcessorDecision(ProcessorOutcome.REFUND_REJECTED, reasonCode, null, null);
+    }
+
     public static ProcessorDecision captureRejected(String reasonCode) {
         return new ProcessorDecision(ProcessorOutcome.CAPTURE_REJECTED, reasonCode, null, null);
     }

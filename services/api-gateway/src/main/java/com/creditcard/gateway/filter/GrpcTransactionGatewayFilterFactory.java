@@ -4,6 +4,7 @@ import com.creditcard.transaction.grpc.v1.GetTransactionRequest;
 import com.creditcard.transaction.grpc.v1.GetTransactionResponse;
 import com.creditcard.transaction.grpc.v1.InitiateTransactionRequest;
 import com.creditcard.transaction.grpc.v1.InitiateTransactionResponse;
+import com.creditcard.transaction.grpc.v1.TransactionActionRequest;
 import com.creditcard.transaction.grpc.v1.TransactionServiceGrpc;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -61,6 +62,8 @@ public class GrpcTransactionGatewayFilterFactory
         return (exchange, chain) -> switch (config.getOperation()) {
             case "INITIATE" -> handleInitiate(exchange);
             case "GET" -> handleGet(exchange);
+            case "VOID" -> handleReverse(exchange, false);
+            case "REFUND" -> handleReverse(exchange, true);
             default -> chain.filter(exchange);
         };
     }
@@ -123,6 +126,40 @@ public class GrpcTransactionGatewayFilterFactory
                     return writeJson(exchange, HttpStatus.OK, mapGetResponse(resp));
                 })
                 .onErrorResume(StatusRuntimeException.class, e -> handleGrpcError(exchange, e));
+    }
+
+    /**
+     * POST /api/v1/transactions/{id}/void or /refund. A MERCHANT may act only on its own transactions (the same
+     * isolation as GET); ADMIN on any. 200 with the new status, also when it already had it (idempotent); 409 when
+     * the payment is in a state the action does not apply to; 404 when it does not exist.
+     */
+    private Mono<Void> handleReverse(ServerWebExchange exchange, boolean refund) {
+        String[] segments = exchange.getRequest().getPath().value().split("/");
+        String transactionId = segments[segments.length - 2];
+        String role = header(exchange, "X-User-Role");
+        String merchantId = header(exchange, "X-Merchant-Id");
+
+        return fromFuture(stub.getTransaction(GetTransactionRequest.newBuilder().setTransactionId(transactionId).build()))
+                .flatMap(found -> {
+                    if ("MERCHANT".equals(role) && !found.getMerchantId().equals(merchantId)) {
+                        return writeJson(exchange, HttpStatus.FORBIDDEN,
+                                Map.of("error", "Forbidden", "message", "You do not have access to this transaction"));
+                    }
+                    TransactionActionRequest action = TransactionActionRequest.newBuilder()
+                            .setTransactionId(transactionId).build();
+                    return fromFuture(refund ? stub.refundTransaction(action) : stub.voidTransaction(action))
+                            .flatMap(resp -> {
+                                Map<String, String> body = new LinkedHashMap<>();
+                                body.put("transactionId", resp.getTransactionId());
+                                body.put("status", resp.getStatus());
+                                return writeJson(exchange, HttpStatus.OK, body);
+                            });
+                })
+                .onErrorResume(StatusRuntimeException.class, e -> e.getStatus().getCode() == Status.Code.FAILED_PRECONDITION
+                        ? writeJson(exchange, HttpStatus.CONFLICT, Map.of("error", "Conflict",
+                                "message", e.getStatus().getDescription() != null
+                                        ? e.getStatus().getDescription() : "The payment is not in a state this applies to"))
+                        : handleGrpcError(exchange, e));
     }
 
     private static boolean isCardValidationUnavailable(StatusRuntimeException e) {

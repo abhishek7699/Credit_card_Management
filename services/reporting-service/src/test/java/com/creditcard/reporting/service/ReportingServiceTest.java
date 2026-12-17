@@ -160,6 +160,7 @@ class ReportingServiceTest {
     void getMerchantSummary_noResults_returnsZeroSummary() {
         when(merchantSettlementRepository.findByMerchantIdAndSettlementDateBetween(
                 any(), any(), any())).thenReturn(List.of());
+        when(txRepository.sumRefunds(any(), any(), any())).thenReturn(BigDecimal.ZERO);
 
         LocalDate from = LocalDate.of(2026, 5, 1);
         LocalDate to = LocalDate.of(2026, 5, 31);
@@ -182,6 +183,7 @@ class ReportingServiceTest {
 
         when(merchantSettlementRepository.findByMerchantIdAndSettlementDateBetween(
                 any(), any(), any())).thenReturn(List.of(ms1, ms2));
+        when(txRepository.sumRefunds(any(), any(), any())).thenReturn(BigDecimal.ZERO);
 
         MerchantSummaryResponse summary = reportingService.getMerchantSummary(
                 "merchant-001", LocalDate.of(2026, 6, 1), LocalDate.of(2026, 6, 30));
@@ -191,6 +193,66 @@ class ReportingServiceTest {
         assertThat(summary.getTotalInterchangeFee()).isEqualByComparingTo("10.00");
         assertThat(summary.getNetSettlementAmount()).isEqualByComparingTo("490.00");
         assertThat(summary.getBatchCount()).isEqualTo(2L);
+    }
+
+    @Test
+    void getMerchantSummary_refundsAreNegativeRevenue_reducingGrossAndNet() {
+        MerchantSettlement ms = buildMerchantSettlement("batch-A", "merchant-001", 5, "500.00", "10.00", "490.00");
+        when(merchantSettlementRepository.findByMerchantIdAndSettlementDateBetween(any(), any(), any()))
+                .thenReturn(List.of(ms));
+        when(txRepository.sumRefunds(any(), any(), any())).thenReturn(new BigDecimal("80.00"));
+
+        MerchantSummaryResponse summary = reportingService.getMerchantSummary(
+                "merchant-001", LocalDate.of(2026, 6, 1), LocalDate.of(2026, 6, 30));
+
+        assertThat(summary.getRefundedAmount()).isEqualByComparingTo("-80.00");
+        assertThat(summary.getGrossAmount()).isEqualByComparingTo("420.00");
+        assertThat(summary.getNetSettlementAmount()).isEqualByComparingTo("410.00");
+        assertThat(summary.getTotalInterchangeFee()).isEqualByComparingTo("10.00");
+    }
+
+    @Test
+    void getAllMerchantsSummary_includesRefundsAndAMerchantWithOnlyRefunds() {
+        MerchantSettlement ms = buildMerchantSettlement("batch-A", "merchant-001", 5, "500.00", "10.00", "490.00");
+        when(merchantSettlementRepository.findBySettlementDateBetween(any(), any())).thenReturn(List.of(ms));
+        when(txRepository.sumRefundsByMerchant(any(), any())).thenReturn(List.of(
+                new Object[]{"merchant-001", new BigDecimal("100.00")},
+                new Object[]{"merchant-refund-only", new BigDecimal("25.00")}));
+
+        PagedResponse<MerchantSummaryResponse> response = reportingService.getAllMerchantsSummary(
+                LocalDate.of(2026, 6, 1), LocalDate.of(2026, 6, 30), PageRequest.of(0, 20));
+
+        assertThat(response.getContent()).hasSize(2);
+        MerchantSummaryResponse withSales = response.getContent().stream()
+                .filter(r -> r.getMerchantId().equals("merchant-001")).findFirst().orElseThrow();
+        assertThat(withSales.getGrossAmount()).isEqualByComparingTo("400.00");
+        MerchantSummaryResponse refundOnly = response.getContent().stream()
+                .filter(r -> r.getMerchantId().equals("merchant-refund-only")).findFirst().orElseThrow();
+        assertThat(refundOnly.getGrossAmount()).isEqualByComparingTo("-25.00");
+        assertThat(refundOnly.getTransactionCount()).isZero();
+    }
+
+    @Test
+    void getTransaction_aRefundedPaymentShowsANegativeAmount() {
+        SettlementTransaction tx = new SettlementTransaction();
+        tx.setTransactionId("tx-r");
+        tx.setAmount(new BigDecimal("80.00"));
+        tx.setStatus("REFUNDED");
+        tx.setAuthorizedAt(Instant.now());
+        when(txRepository.findById("tx-r")).thenReturn(Optional.of(tx));
+
+        assertThat(reportingService.getTransaction("tx-r").getAmount()).isEqualByComparingTo("-80.00");
+    }
+
+    @Test
+    void getTransactions_leavesOutVoidedPaymentsUnlessAskedForByStatus() {
+        when(txRepository.findAll(any(Specification.class), any(PageRequest.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        reportingService.getTransactions(null, null, null, null, null, PageRequest.of(0, 20));
+        reportingService.getTransactions(null, null, null, null, "VOIDED", PageRequest.of(0, 20));
+
+        verify(txRepository, org.mockito.Mockito.times(2)).findAll(any(Specification.class), any(PageRequest.class));
     }
 
     // ── getMerchantSettlement ──────────────────────────────────────────────────

@@ -10,6 +10,8 @@ public class MerchantSummaryResponse {
     private BigDecimal grossAmount;
     private BigDecimal totalInterchangeFee;
     private BigDecimal netSettlementAmount;
+    /** Refunds in the period, as a negative amount (zero when none). Already included in gross and net. */
+    private BigDecimal refundedAmount = BigDecimal.ZERO;
     private String currencyCode;
     private long batchCount;
     private LocalDate from;
@@ -29,6 +31,9 @@ public class MerchantSummaryResponse {
 
     public BigDecimal getNetSettlementAmount() { return netSettlementAmount; }
     public void setNetSettlementAmount(BigDecimal netSettlementAmount) { this.netSettlementAmount = netSettlementAmount; }
+
+    public BigDecimal getRefundedAmount() { return refundedAmount; }
+    public void setRefundedAmount(BigDecimal refundedAmount) { this.refundedAmount = refundedAmount; }
 
     public String getCurrencyCode() { return currencyCode; }
     public void setCurrencyCode(String currencyCode) { this.currencyCode = currencyCode; }

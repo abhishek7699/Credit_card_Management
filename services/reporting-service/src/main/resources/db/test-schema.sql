@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS settlement_transactions (
     net_amount      DECIMAL(15,2),
     authorized_at   TIMESTAMPTZ NOT NULL,
     settled_at      TIMESTAMPTZ,
+    refunded_at     TIMESTAMPTZ,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

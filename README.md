@@ -215,6 +215,9 @@ service, then the hotel flows on top, and asserts on each hop:
 14. **Room board lifecycle** — book → confirm → check-in (`FRONT_DESK`) → board shows that room `OCCUPIED` with the guest's name → check-out → board shows `DIRTY` → housekeeping marks it `VACANT_CLEAN` → board shows `VACANT_CLEAN` again (compose only)
 15. **Full stay** — book, check in, add a room-service charge, then check out with a card covering the room cost plus the charge; the booking is `CHECKED_OUT` and the room `DIRTY`
 16. **Online booking and staff guard** — a guest books with no token and a card (a booking without a card is a `400`), the board shows it as `ONLINE`, and a staff route with no token is `401` (compose only; the card check is switched off in CI, so no Mastercard credentials are needed)
+17. **booking-service checks the JWT itself** — called directly (bypassing the gateway): no token, a role header with no token, or a token signed by another key is `401`; the wrong role is `403`; the right role gets through (compose only)
+18. **Void a payment** — a merchant voids an `AUTHORIZED` payment through the gateway: `200 VOIDED`, a second void is still `200 VOIDED`, a refund is `409`, a front desk user is `403`, the card's credit comes back, and settlement records it as `VOIDED`
+    - `POST /api/v1/transactions/{id}/void` (an `AUTHORIZED`, not yet settled payment) and `POST /api/v1/transactions/{id}/refund` (a `SETTLED` payment, full amount) are open to `MERCHANT` (own payments) and `ADMIN`; any other state is `409`, and repeating a call returns the same result. A fraud alert voids an `AUTHORIZED` payment automatically and the cardholder is emailed. Simulator only; see `docs/BACKLOG.md` for what is left out.
 
 A separate Playwright smoke test (`frontend/e2e/`) covers the same lifecycle
 through the actual staff UI rather than the raw API (`npm run e2e`, see [Running locally](#running-locally)).

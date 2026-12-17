@@ -7,7 +7,11 @@ import com.creditcard.transaction.grpc.v1.InitiateTransactionRequest;
 import com.creditcard.transaction.grpc.v1.InitiateTransactionResponse;
 import com.creditcard.transaction.grpc.v1.LookupTransactionByIdempotencyKeyRequest;
 import com.creditcard.transaction.grpc.v1.LookupTransactionByIdempotencyKeyResponse;
+import com.creditcard.transaction.grpc.v1.TransactionActionRequest;
+import com.creditcard.transaction.grpc.v1.TransactionActionResponse;
 import com.creditcard.transaction.grpc.v1.TransactionServiceGrpc;
+import com.creditcard.transaction.service.InvalidTransactionStateException;
+import com.creditcard.transaction.service.TransactionNotFoundException;
 import com.creditcard.mastercard.developers.AccountValidationUnavailableException;
 import com.creditcard.transaction.grpc.v1.ValidateCardRequest;
 import com.creditcard.transaction.grpc.v1.ValidateCardResponse;
@@ -24,6 +28,7 @@ import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
 import java.util.Optional;
+import java.util.UUID;
 
 @GrpcService
 public class TransactionGrpcService extends TransactionServiceGrpc.TransactionServiceImplBase {
@@ -235,6 +240,45 @@ public class TransactionGrpcService extends TransactionServiceGrpc.TransactionSe
                     .withDescription("Idempotency-key lookup failed")
                     .withCause(e)
                     .asRuntimeException());
+        }
+    }
+
+    @Override
+    public void voidTransaction(TransactionActionRequest request, StreamObserver<TransactionActionResponse> responseObserver) {
+        act(request, responseObserver, id ->
+                transactionService.voidTransaction(id, TransactionService.REASON_REQUESTED), "void");
+    }
+
+    @Override
+    public void refundTransaction(TransactionActionRequest request, StreamObserver<TransactionActionResponse> responseObserver) {
+        act(request, responseObserver, transactionService::refundTransaction, "refund");
+    }
+
+    /** Runs a void/refund. Wrong state is FAILED_PRECONDITION (the gateway answers 409), unknown id NOT_FOUND. */
+    private void act(TransactionActionRequest request, StreamObserver<TransactionActionResponse> responseObserver,
+                     java.util.function.Function<UUID, Transaction> action, String name) {
+        UUID id;
+        try {
+            id = UUID.fromString(request.getTransactionId());
+        } catch (IllegalArgumentException e) {
+            responseObserver.onError(Status.INVALID_ARGUMENT
+                    .withDescription("Invalid transaction_id format").asRuntimeException());
+            return;
+        }
+        try {
+            Transaction tx = action.apply(id);
+            responseObserver.onNext(TransactionActionResponse.newBuilder()
+                    .setTransactionId(tx.getId().toString())
+                    .setStatus(tx.getStatus().name())
+                    .build());
+            responseObserver.onCompleted();
+        } catch (TransactionNotFoundException e) {
+            responseObserver.onError(Status.NOT_FOUND.withDescription(e.getMessage()).asRuntimeException());
+        } catch (InvalidTransactionStateException e) {
+            responseObserver.onError(Status.FAILED_PRECONDITION.withDescription(e.getMessage()).asRuntimeException());
+        } catch (Exception e) {
+            log.error("Failed to {} transaction {}", name, id, e);
+            responseObserver.onError(Status.INTERNAL.withDescription("Failed to " + name + " transaction").asRuntimeException());
         }
     }
 

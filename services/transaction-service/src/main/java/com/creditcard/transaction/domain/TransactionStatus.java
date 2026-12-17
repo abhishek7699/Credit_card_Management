@@ -1,13 +1,21 @@
 package com.creditcard.transaction.domain;
 
+/**
+ * PENDING -> AUTHORIZED | DECLINED | FAILED.
+ * AUTHORIZED -> SETTLED (settlement captured it) or VOIDED (cancelled before settlement).
+ * SETTLED -> REFUNDED (full amount).
+ */
 public enum TransactionStatus {
 
     PENDING,
     AUTHORIZED,
     DECLINED,
-    FAILED;
+    FAILED,
+    SETTLED,
+    VOIDED,
+    REFUNDED;
 
     public boolean isTerminal() {
-        return this == AUTHORIZED || this == DECLINED || this == FAILED;
+        return this != PENDING;
     }
 }

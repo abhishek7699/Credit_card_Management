@@ -19,5 +19,7 @@ public enum ProcessorOutcome {
     NO_OP,
     CAPTURED,
     CAPTURE_REJECTED,
+    REFUNDED,
+    REFUND_REJECTED,
     TIMED_OUT_SKIPPED
 }

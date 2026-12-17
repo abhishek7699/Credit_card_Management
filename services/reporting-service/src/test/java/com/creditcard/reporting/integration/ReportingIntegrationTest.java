@@ -13,6 +13,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.ActiveProfiles;
@@ -84,6 +86,59 @@ class ReportingIntegrationTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody().getTotalElements()).isEqualTo(2L);
         assertThat(response.getBody().getContent()).hasSize(2);
+    }
+
+    @Test
+    void voidedPaymentsAreLeftOutOfTheHistory_unlessAskedForByStatus_andRefundsAreNegative() {
+        saveTx("tx-ok", "tok-v", "merchant-v", "100.00", "SETTLED", Instant.parse("2026-06-01T10:00:00Z"));
+        saveTx("tx-void", "tok-v", "merchant-v", "300.00", "VOIDED", Instant.parse("2026-06-01T10:00:00Z"));
+        saveTx("tx-refund", "tok-v", "merchant-v", "80.00", "REFUNDED", Instant.parse("2026-06-01T10:00:00Z"));
+        String window = "&from=2026-05-31T00:00:00Z&to=2026-06-02T00:00:00Z";
+
+        ResponseEntity<PagedResponse<TransactionResponse>> all = restTemplate.exchange(
+                base() + "/transactions?merchantId=merchant-v" + window, HttpMethod.GET, null,
+                new ParameterizedTypeReference<>() {});
+        ResponseEntity<PagedResponse<TransactionResponse>> voidedOnly = restTemplate.exchange(
+                base() + "/transactions?merchantId=merchant-v&status=VOIDED" + window, HttpMethod.GET, null,
+                new ParameterizedTypeReference<>() {});
+
+        assertThat(all.getBody().getContent()).extracting(TransactionResponse::getTransactionId)
+                .containsExactlyInAnyOrder("tx-ok", "tx-refund");
+        assertThat(all.getBody().getContent().stream()
+                .filter(t -> t.getTransactionId().equals("tx-refund")).findFirst().orElseThrow().getAmount())
+                .isEqualByComparingTo("-80.00");
+        assertThat(voidedOnly.getBody().getContent()).extracting(TransactionResponse::getTransactionId)
+                .containsExactly("tx-void");
+    }
+
+    @Test
+    void refundTotals_areSummedPerMerchantWithinTheRefundWindow() {
+        saveRefund("rf-1", "merchant-r1", "80.00", Instant.parse("2026-06-10T10:00:00Z"));
+        saveRefund("rf-2", "merchant-r1", "20.00", Instant.parse("2026-06-11T10:00:00Z"));
+        saveRefund("rf-3", "merchant-r1", "5.00", Instant.parse("2026-07-20T10:00:00Z"));
+        saveRefund("rf-4", "merchant-r2", "7.00", Instant.parse("2026-06-12T10:00:00Z"));
+        Instant from = Instant.parse("2026-06-01T00:00:00Z");
+        Instant to = Instant.parse("2026-07-01T00:00:00Z");
+
+        assertThat(txRepository.sumRefunds("merchant-r1", from, to)).isEqualByComparingTo("100.00");
+        assertThat(txRepository.sumRefunds("nobody", from, to)).isEqualByComparingTo("0");
+        assertThat(txRepository.sumRefundsByMerchant(from, to)).extracting(r -> (String) r[0])
+                .containsExactlyInAnyOrder("merchant-r1", "merchant-r2");
+    }
+
+    private void saveRefund(String txId, String merchantId, String amount, Instant refundedAt) {
+        SettlementTransaction tx = new SettlementTransaction();
+        tx.setTransactionId(txId);
+        tx.setCardToken("tok");
+        tx.setMaskedCardNumber("4111-****-****-1111");
+        tx.setMerchantId(merchantId);
+        tx.setAmount(new BigDecimal(amount));
+        tx.setCurrencyCode("USD");
+        tx.setStatus("REFUNDED");
+        tx.setAuthorizedAt(refundedAt);
+        tx.setRefundedAt(refundedAt);
+        tx.setCreatedAt(Instant.now());
+        txRepository.save(tx);
     }
 
     @Test

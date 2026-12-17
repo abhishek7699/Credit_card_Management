@@ -56,6 +56,12 @@ public class TransactionAuthorizedListener {
                 return;
             }
 
+            if (settlementTransactionRepository.existsById(payload.getTransactionId())) {
+                // A void got here first (separate topics, no order) and recorded the row as VOIDED: keep it.
+                log.info("Settlement row for {} already exists; authorized event ignored", payload.getTransactionId());
+                return;
+            }
+
             SettlementTransaction tx = new SettlementTransaction();
             tx.setTransactionId(payload.getTransactionId());
             tx.setMerchantId(payload.getMerchantId());

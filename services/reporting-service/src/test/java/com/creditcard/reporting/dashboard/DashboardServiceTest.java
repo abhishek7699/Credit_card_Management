@@ -22,7 +22,7 @@ class DashboardServiceTest {
         return new BigDecimal(v);
     }
 
-    /** Dec 1: 2 sales (400.00 + 50.00 tax). Dec 3: 1 sale (242.76 + 28.85 tax). Fees: Dec 1 12.34 + 0.66, Dec 2 5.00. */
+    /** Dec 1: 2 sales (400.00 + 50.00 tax). Dec 3: 1 sale (242.76 + 28.85 tax). Fees: Dec 1 12.34 + 0.66, Dec 2 5.00. Refunds: Dec 2 20.00 + 10.00. */
     private static DashboardSource sample() {
         return new DashboardSource() {
             @Override
@@ -44,6 +44,11 @@ class DashboardServiceTest {
             public List<FeeDay> feesByDay(LocalDate from, LocalDate to) {
                 return List.of(new FeeDay(DEC_1, d("12.34")), new FeeDay(DEC_1, d("0.66")), new FeeDay(DEC_2, d("5.00")));
             }
+
+            @Override
+            public List<RefundDay> refundsByDay(LocalDate from, LocalDate to) {
+                return List.of(new RefundDay(DEC_2, d("20.00")), new RefundDay(DEC_2, d("10.00")));
+            }
         };
     }
 
@@ -55,10 +60,11 @@ class DashboardServiceTest {
         assertThat(r.salesCount()).isEqualTo(3);                              // 2 + 0 + 1
         assertThat(r.revenueExclTax()).isEqualTo(d("642.76"));                // 400.00 + 242.76
         assertThat(r.taxCollected()).isEqualTo(d("78.85"));                   // 50.00 + 28.85
-        assertThat(r.revenueInclTax()).isEqualTo(d("721.61"));                // 642.76 + 78.85
+        assertThat(r.refunds()).isEqualTo(d("-30.00"));                       // negative revenue
+        assertThat(r.revenueInclTax()).isEqualTo(d("691.61"));                // 642.76 + 78.85 - 30.00
         assertThat(r.expenditure()).isEqualTo(d("18.00"));                    // 12.34 + 0.66 + 5.00
         assertThat(r.expenditureLabel()).isEqualTo("Processing fees");
-        assertThat(r.netSales()).isEqualTo(d("624.76"));                      // 642.76 - 18.00
+        assertThat(r.netSales()).isEqualTo(d("594.76"));                      // 642.76 - 18.00 - 30.00
         assertThat(r.currency()).isEqualTo("USD");
         assertThat(r.from()).isEqualTo(DEC_1);
         assertThat(r.to()).isEqualTo(DEC_3);
@@ -71,13 +77,13 @@ class DashboardServiceTest {
         assertThat(r.daily()).hasSize(3);
         // Dec 1: A and B in house; 2 sales; fees 12.34 + 0.66 = 13.00
         assertThat(r.daily().get(0)).isEqualTo(new DashboardResponse.Day(DEC_1, 2, 2,
-                d("400.00"), d("50.00"), d("450.00"), d("13.00"), d("387.00")));
-        // Dec 2: A (until Dec 2) and B; nothing sold; fees 5.00, so net sales is negative
+                d("400.00"), d("50.00"), d("0.00"), d("450.00"), d("13.00"), d("387.00")));
+        // Dec 2: A (until Dec 2) and B; nothing sold; fees 5.00 and 30.00 refunded, so the day is negative
         assertThat(r.daily().get(1)).isEqualTo(new DashboardResponse.Day(DEC_2, 2, 0,
-                d("0.00"), d("0.00"), d("0.00"), d("5.00"), d("-5.00")));
+                d("0.00"), d("0.00"), d("-30.00"), d("-30.00"), d("5.00"), d("-35.00")));
         // Dec 3: B (until Dec 3), A's second stay and C; 1 sale; no fees
         assertThat(r.daily().get(2)).isEqualTo(new DashboardResponse.Day(DEC_3, 3, 1,
-                d("242.76"), d("28.85"), d("271.61"), d("0.00"), d("242.76")));
+                d("242.76"), d("28.85"), d("0.00"), d("271.61"), d("0.00"), d("242.76")));
     }
 
     @Test
@@ -86,6 +92,7 @@ class DashboardServiceTest {
             public List<SalesDay> salesByDay(LocalDate from, LocalDate to) { return List.of(); }
             public List<Stay> staysOverlapping(LocalDate from, LocalDate to) { return List.of(); }
             public List<FeeDay> feesByDay(LocalDate from, LocalDate to) { return List.of(); }
+            public List<RefundDay> refundsByDay(LocalDate from, LocalDate to) { return List.of(); }
         };
 
         DashboardResponse r = new DashboardService(empty).dashboard(DEC_1, DEC_2);

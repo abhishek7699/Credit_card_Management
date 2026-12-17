@@ -5,6 +5,7 @@ import com.creditcard.transaction.domain.TransactionStatus;
 import com.creditcard.transaction.event.StatusUpdateEvent;
 import com.creditcard.transaction.event.TransactionAuthorizedEvent;
 import com.creditcard.transaction.event.TransactionInitiatedEvent;
+import com.creditcard.transaction.event.TransactionReversalEvent;
 import com.creditcard.transaction.event.TransactionTimedOutEvent;
 import com.creditcard.transaction.repository.TransactionRepository;
 import org.slf4j.Logger;
@@ -28,6 +29,12 @@ public class TransactionService {
     public static final String TOPIC_STATUS_UPDATED = "transaction.status.updated";
     public static final String TOPIC_TRANSACTION_AUTHORIZED = "transaction.authorized";
     public static final String TOPIC_TRANSACTION_TIMED_OUT = "transaction.timed_out";
+    public static final String TOPIC_TRANSACTION_VOIDED = "transaction.voided";
+    public static final String TOPIC_TRANSACTION_REFUNDED = "transaction.refunded";
+    public static final String REASON_REQUESTED = "REQUESTED";
+    public static final String REASON_FRAUD = "FRAUD";
+    private static final String EVENT_TYPE_VOIDED = "TransactionVoided";
+    private static final String EVENT_TYPE_REFUNDED = "TransactionRefunded";
     private static final String EVENT_TYPE_AUTHORIZED = "TransactionAuthorized";
     private static final String REASON_TIMEOUT = "TIMEOUT";
     private static final String SOURCE_SERVICE = "transaction-service";
@@ -239,6 +246,75 @@ public class TransactionService {
         event.setSourceService(SOURCE_SERVICE);
         event.setTraceId(MDC.get("traceId"));
         event.setOccurredAt(Instant.now());
+        event.setPayload(payload);
+        return event;
+    }
+
+    /**
+     * Voids an AUTHORIZED payment. The conditional AUTHORIZED→VOIDED update is the only thing that can
+     * win, and the winner writes {@code transaction.voided} to the outbox in the same DB transaction, so
+     * the hold is released and settlement skips it exactly once. Voiding a VOIDED payment is a no-op that
+     * returns it unchanged; any other status is {@link InvalidTransactionStateException} (409).
+     *
+     * @param reason REQUESTED (merchant/admin) or FRAUD (automatic)
+     */
+    @Transactional
+    public Transaction voidTransaction(UUID id, String reason) {
+        return reverse(id, "void", TransactionStatus.AUTHORIZED, TransactionStatus.VOIDED,
+                TOPIC_TRANSACTION_VOIDED, EVENT_TYPE_VOIDED, reason);
+    }
+
+    /** Refunds the full amount of a SETTLED payment. Same rules as {@link #voidTransaction}, SETTLED→REFUNDED. */
+    @Transactional
+    public Transaction refundTransaction(UUID id) {
+        return reverse(id, "refund", TransactionStatus.SETTLED, TransactionStatus.REFUNDED,
+                TOPIC_TRANSACTION_REFUNDED, EVENT_TYPE_REFUNDED, REASON_REQUESTED);
+    }
+
+    private Transaction reverse(UUID id, String action, TransactionStatus from, TransactionStatus to,
+                                String topic, String eventType, String reason) {
+        Transaction tx = transactionRepository.findById(id).orElseThrow(() -> new TransactionNotFoundException(id));
+        if (transactionRepository.transitionStatus(id, from, to, Instant.now()) == 1) {
+            outboxService.append(topic, stableEventId(id, topic, eventType), id.toString(), eventType,
+                    reversalEvent(tx, topic, eventType, reason));
+            log.info("Transaction {} {}ed (reason {})", id, action, reason);
+            return transactionRepository.findById(id).orElseThrow(() -> new TransactionNotFoundException(id));
+        }
+        Transaction current = transactionRepository.findById(id).orElseThrow(() -> new TransactionNotFoundException(id));
+        if (current.getStatus() == to) {
+            return current; // second call: nothing changes, no second event
+        }
+        throw new InvalidTransactionStateException(id, action, current.getStatus(), from);
+    }
+
+    /**
+     * Records that settlement captured the payment (consumer of {@code transaction.settled}). Conditional
+     * from AUTHORIZED, so a payment voided in the meantime stays VOIDED. Returns true when it changed.
+     */
+    @Transactional
+    public boolean markSettled(UUID id) {
+        return transactionRepository.transitionStatus(id, TransactionStatus.AUTHORIZED, TransactionStatus.SETTLED,
+                Instant.now()) == 1;
+    }
+
+    private TransactionReversalEvent reversalEvent(Transaction tx, String topic, String eventType, String reason) {
+        Instant now = Instant.now();
+        TransactionReversalEvent.Payload payload = new TransactionReversalEvent.Payload();
+        payload.setTransactionId(tx.getId().toString());
+        payload.setMerchantId(tx.getMerchantId());
+        payload.setCardToken(tx.getCardToken());
+        payload.setMaskedCardNumber(tx.getMaskedCardNumber());
+        payload.setAmount(tx.getAmount());
+        payload.setCurrencyCode(tx.getCurrencyCode());
+        payload.setReasonCode(reason);
+        payload.setAuthorizedAt(tx.getCreatedAt());
+
+        TransactionReversalEvent event = new TransactionReversalEvent();
+        event.setEventId(stableEventId(tx.getId(), topic, eventType).toString());
+        event.setEventType(eventType);
+        event.setSourceService(SOURCE_SERVICE);
+        event.setTraceId(MDC.get("traceId"));
+        event.setOccurredAt(now);
         event.setPayload(payload);
         return event;
     }

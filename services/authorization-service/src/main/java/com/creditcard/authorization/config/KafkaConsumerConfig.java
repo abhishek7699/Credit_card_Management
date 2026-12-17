@@ -1,6 +1,7 @@
 package com.creditcard.authorization.config;
 
 import com.creditcard.authorization.kafka.event.TransactionInitiatedEvent;
+import com.creditcard.authorization.kafka.event.TransactionReversalEvent;
 import com.creditcard.authorization.kafka.event.TransactionTimedOutEvent;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -49,6 +50,18 @@ public class KafkaConsumerConfig {
     public ConcurrentKafkaListenerContainerFactory<String, TransactionTimedOutEvent> timedOutContainerFactory(
             ConsumerFactory<String, TransactionTimedOutEvent> timedOutConsumerFactory) {
         return containerFactory(timedOutConsumerFactory);
+    }
+
+    /** {@code transaction.voided} and {@code transaction.refunded}: one shape, so one factory. */
+    @Bean
+    public ConsumerFactory<String, TransactionReversalEvent> reversalConsumerFactory(MeterRegistry meterRegistry) {
+        return consumerFactory(meterRegistry, TransactionReversalEvent.class);
+    }
+
+    @Bean
+    public ConcurrentKafkaListenerContainerFactory<String, TransactionReversalEvent> reversalContainerFactory(
+            ConsumerFactory<String, TransactionReversalEvent> reversalConsumerFactory) {
+        return containerFactory(reversalConsumerFactory);
     }
 
     private <T> ConsumerFactory<String, T> consumerFactory(MeterRegistry meterRegistry, Class<T> valueType) {

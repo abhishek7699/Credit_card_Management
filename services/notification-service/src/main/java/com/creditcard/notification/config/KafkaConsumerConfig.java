@@ -2,6 +2,7 @@ package com.creditcard.notification.config;
 
 import com.creditcard.notification.kafka.event.BookingConfirmedEvent;
 import com.creditcard.notification.kafka.event.FraudAlertEvent;
+import com.creditcard.notification.kafka.event.TransactionReversalEvent;
 import com.creditcard.notification.kafka.event.TransactionStatusEvent;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -89,6 +90,25 @@ public class KafkaConsumerConfig {
         ConcurrentKafkaListenerContainerFactory<String, BookingConfirmedEvent> factory =
                 new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(bookingConfirmedConsumerFactory);
+        factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL_IMMEDIATE);
+        factory.getContainerProperties().setObservationEnabled(true);
+        return factory;
+    }
+
+    @Bean
+    public ConsumerFactory<String, TransactionReversalEvent> reversalConsumerFactory(MeterRegistry meterRegistry) {
+        DefaultKafkaConsumerFactory<String, TransactionReversalEvent> factory =
+                new DefaultKafkaConsumerFactory<>(consumerProps(TransactionReversalEvent.class));
+        factory.addListener(new MicrometerConsumerListener<>(meterRegistry));
+        return factory;
+    }
+
+    @Bean
+    public ConcurrentKafkaListenerContainerFactory<String, TransactionReversalEvent> reversalContainerFactory(
+            ConsumerFactory<String, TransactionReversalEvent> reversalConsumerFactory) {
+        ConcurrentKafkaListenerContainerFactory<String, TransactionReversalEvent> factory =
+                new ConcurrentKafkaListenerContainerFactory<>();
+        factory.setConsumerFactory(reversalConsumerFactory);
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL_IMMEDIATE);
         factory.getContainerProperties().setObservationEnabled(true);
         return factory;
