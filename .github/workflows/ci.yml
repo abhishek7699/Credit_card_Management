@@ -242,6 +242,8 @@ jobs:
       # accept the right one.
       - name: Dev login checks (wrong password 401, right password 200)
         run: |
+          # The e2e cleanup just restarted the mock; it pip-installs cryptography before it listens.
+          timeout 90 bash -c 'until curl -sf localhost:9000/.well-known/jwks.json >/dev/null; do sleep 2; done'
           login() { curl -s -o /dev/null -w '%{http_code}' -X POST localhost:9000/dev/login \
             -H 'Content-Type: application/json' -d "{\"role\":\"FRONT_DESK\",\"password\":\"$1\"}"; }
           wrong=$(login "not-the-password")
