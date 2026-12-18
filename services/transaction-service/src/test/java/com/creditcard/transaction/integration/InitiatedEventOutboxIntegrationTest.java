@@ -87,6 +87,7 @@ class InitiatedEventOutboxIntegrationTest {
     private OutboxPublisher outboxPublisher;
 
     @Autowired private TransactionService transactionService;
+    @Autowired private com.creditcard.transaction.api.grpc.TransactionGrpcService grpcService;
     @Autowired private TransactionRepository transactionRepository;
     @Autowired private OutboxRepository outboxRepository;
     @Autowired private OutboxRelay outboxRelay;
@@ -112,6 +113,35 @@ class InitiatedEventOutboxIntegrationTest {
 
     private static UUID eventIdOf(UUID txId) {
         return TransactionService.stableEventId(txId, TOPIC, "TransactionInitiated");
+    }
+
+    @Test
+    void aBadAmountOrCurrency_isRefusedWith_INVALID_ARGUMENT_andNothingIsStoredOrPublished() {
+        long transactions = transactionRepository.count();
+        long outboxRows = outboxRepository.count();
+        List<String[]> bad = List.of(
+                new String[]{"-1000.00", "USD"}, new String[]{"0", "USD"}, new String[]{"10.123", "USD"},
+                new String[]{"50000.01", "USD"}, new String[]{"10.00", "usd"}, new String[]{"10.00", "EUR"});
+
+        for (String[] amountAndCurrency : bad) {
+            AtomicReference<Throwable> error = new AtomicReference<>();
+            grpcService.initiateTransaction(com.creditcard.transaction.grpc.v1.InitiateTransactionRequest.newBuilder()
+                    .setCardNumber(RAW_PAN).setCardExpiry("12/50").setCvv("123").setCardholderName("Bad Amount")
+                    .setAmount(amountAndCurrency[0]).setCurrencyCode(amountAndCurrency[1]).setMerchantId("merchant-001")
+                    .build(), new io.grpc.stub.StreamObserver<>() {
+                @Override public void onNext(com.creditcard.transaction.grpc.v1.InitiateTransactionResponse r) { }
+                @Override public void onError(Throwable t) { error.set(t); }
+                @Override public void onCompleted() { }
+            });
+
+            assertThat(error.get()).isInstanceOf(io.grpc.StatusRuntimeException.class);
+            assertThat(((io.grpc.StatusRuntimeException) error.get()).getStatus().getCode())
+                    .isEqualTo(io.grpc.Status.Code.INVALID_ARGUMENT);
+        }
+
+        assertThat(transactionRepository.count()).isEqualTo(transactions);
+        assertThat(outboxRepository.count()).isEqualTo(outboxRows);
+        verify(outboxPublisher, never()).publish(any());
     }
 
     @Test

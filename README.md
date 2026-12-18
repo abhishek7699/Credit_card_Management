@@ -108,6 +108,10 @@ and booking, settlement and notification react. A settlement run (nightly at 23:
   or lost reply cannot double-charge; a sweep only looks up, never charges.
 - **Card data**: card numbers are tokenized by Vault Transit before reaching any database; the e2e test scans
   every service's logs for the raw number on every run. CVC and card numbers are never stored.
+- **Input checks before anything is stored**: a payment's amount must be greater than 0, have at most 2 decimal
+  places and be at most 50,000.00, and its currency must be 3 uppercase letters and allowed (USD by default; both
+  limits are configurable). A bad value is a `400` with a fixed message; nothing is stored or published.
+  authorization-service also declines a missing, zero or negative amount, so it can never add credit.
 - **Fail closed**: if the card check cannot complete, the guest booking is not confirmed.
 - **Quality gates**: 90% instruction and branch coverage per service in CI, plus a live end-to-end test.
   Traces (Zipkin) follow one request across gRPC, Kafka and the outbox.
@@ -121,7 +125,7 @@ cp .env.example .env          # then set the four DEMO_*_PASSWORD values; never 
 ./gradlew assemble -x test    # the Dockerfiles copy the built jars
 docker compose --profile dev up -d --build    # --profile dev adds Zipkin and a seeded test card
 cd frontend && npm install && npm run dev     # guest app on :5173, staff app on :5173/staff
-./scripts/e2e-test.sh         # the 18-step end-to-end test (optional)
+./scripts/e2e-test.sh         # the 19-step end-to-end test (optional)
 ```
 
 | What | Where |

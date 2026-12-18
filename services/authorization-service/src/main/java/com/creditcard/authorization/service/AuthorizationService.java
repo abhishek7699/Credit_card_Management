@@ -89,7 +89,8 @@ public class AuthorizationService {
         AuthorizationRecord record = new AuthorizationRecord();
         record.setTransactionId(payload.getTransactionId());
         record.setCardToken(payload.getCardToken());
-        record.setRequestedAmount(payload.getAmount());
+        // A missing amount (declined as INVALID_AMOUNT) is recorded as zero: the column is NOT NULL.
+        record.setRequestedAmount(payload.getAmount() != null ? payload.getAmount() : java.math.BigDecimal.ZERO);
         record.setCurrencyCode(payload.getCurrencyCode());
         record.setOutcome(outcome);
         record.setReasonCode(reasonCode);

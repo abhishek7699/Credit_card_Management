@@ -1,6 +1,7 @@
 package com.creditcard.authorization.processor;
 
 import com.creditcard.authorization.domain.AuthorizationOutcome;
+import com.creditcard.authorization.domain.ReasonCode;
 import com.creditcard.authorization.domain.AuthorizationRecord;
 import com.creditcard.authorization.repository.AuthorizationRecordRepository;
 import com.creditcard.authorization.repository.TimeoutMarkerRepository;
@@ -47,6 +48,10 @@ public class MastercardGatewayProcessor implements PaymentProcessor {
 
     @Override
     public ProcessorDecision authorize(AuthorizeRequest request) {
+        // Never send a null, zero or negative amount to the gateway.
+        if (!request.hasPositiveAmount()) {
+            return ProcessorDecision.declined(ReasonCode.INVALID_AMOUNT.name());
+        }
         UUID transactionId = request.getTransactionId();
         if (timeoutMarkerRepository.existsById(transactionId)) {
             return ProcessorDecision.timedOutSkipped();

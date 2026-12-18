@@ -1,10 +1,13 @@
 package com.creditcard.transaction.service;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.YearMonth;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -22,6 +25,17 @@ public class CardInputChecks {
     private static final Pattern PAN = Pattern.compile("\\d{13,19}");
     private static final Pattern EXPIRY = Pattern.compile("(0[1-9]|1[0-2])/(\\d{2})");
     private static final Pattern CVV = Pattern.compile("\\d{3,4}");
+
+    private static final Pattern CURRENCY = Pattern.compile("[A-Z]{3}");
+    private static final int MAX_DECIMAL_PLACES = 2;
+
+    /** The largest amount one payment may carry. Overridable: {@code transaction.payment.max-amount}. */
+    @Value("${transaction.payment.max-amount:50000.00}")
+    private BigDecimal maxAmount = new BigDecimal("50000.00");
+
+    /** Currencies a payment may use. Overridable: {@code transaction.payment.allowed-currencies} (comma-separated). */
+    @Value("${transaction.payment.allowed-currencies:USD}")
+    private Set<String> allowedCurrencies = Set.of("USD");
 
     private final Clock clock;
 
@@ -60,6 +74,46 @@ public class CardInputChecks {
         if (cvv == null || !CVV.matcher(cvv).matches()) {
             throw new IllegalArgumentException("cvv must be 3 or 4 digits");
         }
+    }
+
+    /**
+     * Checks the amount and the currency, and throws on the first problem. Run with the card checks, before the
+     * card is tokenized or anything is stored or published, so a bad amount can never reach the database (where
+     * a CHECK would only fail at commit, as a 500) or authorization.
+     *
+     * <p>The amount must be a plain decimal greater than 0, with at most 2 decimal places (trailing zeros do not
+     * count), and at most {@code transaction.payment.max-amount}. The currency must be 3 uppercase letters and in
+     * {@code transaction.payment.allowed-currencies}. Messages are fixed text.
+     */
+    public void checkAmount(String amount, String currencyCode) {
+        BigDecimal value;
+        try {
+            value = new BigDecimal(amount == null ? "" : amount);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("amount must be a valid decimal number");
+        }
+        if (value.signum() <= 0) {
+            throw new IllegalArgumentException("amount must be greater than 0");
+        }
+        if (value.stripTrailingZeros().scale() > MAX_DECIMAL_PLACES) {
+            throw new IllegalArgumentException("amount must have at most " + MAX_DECIMAL_PLACES + " decimal places");
+        }
+        if (value.compareTo(maxAmount) > 0) {
+            throw new IllegalArgumentException("amount must be at most " + maxAmount.toPlainString());
+        }
+        if (currencyCode == null || !CURRENCY.matcher(currencyCode).matches()) {
+            throw new IllegalArgumentException("currency_code must be 3 uppercase letters");
+        }
+        if (!allowedCurrencies.contains(currencyCode)) {
+            throw new IllegalArgumentException("currency_code is not supported");
+        }
+    }
+
+    /** For tests: sets the limits the config would. */
+    public CardInputChecks withLimits(BigDecimal maxAmount, Set<String> allowedCurrencies) {
+        this.maxAmount = maxAmount;
+        this.allowedCurrencies = allowedCurrencies;
+        return this;
     }
 
     /** The Luhn checksum: double every second digit from the right, sum the digits, expect a multiple of 10. */

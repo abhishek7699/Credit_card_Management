@@ -43,6 +43,11 @@ public class SimulatedProcessor implements PaymentProcessor {
     /** Same order as before: lock the card, check the marker, then missing card, inactive, insufficient, approve. */
     @Override
     public ProcessorDecision authorize(AuthorizeRequest request) {
+        // Defense in depth (transaction-service refuses these first): a null, zero or negative amount is declined
+        // before the card is read or locked, so it can never change available credit (a negative one would add some).
+        if (!request.hasPositiveAmount()) {
+            return ProcessorDecision.declined(ReasonCode.INVALID_AMOUNT.name());
+        }
         Optional<CardAccount> accountOpt = cardAccountRepository.findByCardTokenForUpdate(request.getPaymentToken());
 
         if (timeoutMarkerRepository.existsById(request.getTransactionId())) {

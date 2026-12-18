@@ -241,6 +241,43 @@ class BookingServiceCheckOutTest {
         assertThat(sentToPayment.get()).isEqualTo("297.58");
     }
 
+    /**
+     * The checkout charge always passes the payment core's amount rules (transaction-service CardInputChecks):
+     * greater than 0, at most 2 decimal places, at most 50000.00, and a 3-letter uppercase currency in the allowed
+     * list (USD). A zero balance never reaches the payment core at all (see the zero-balance test).
+     */
+    @Test
+    void theCheckoutCharge_alwaysObeysThePaymentCoresAmountAndCurrencyRules() throws Exception {
+        UUID bookingId = UUID.randomUUID();
+        java.util.concurrent.atomic.AtomicReference<InitiateTransactionRequest> sent = new java.util.concurrent.atomic.AtomicReference<>();
+        BookingService service = serviceWith(startFakeTransactionService(new TransactionServiceGrpc.TransactionServiceImplBase() {
+            @Override
+            public void initiateTransaction(InitiateTransactionRequest request,
+                                            StreamObserver<InitiateTransactionResponse> responseObserver) {
+                sent.set(request);
+                responseObserver.onNext(InitiateTransactionResponse.newBuilder()
+                        .setTransactionId("txn-rules").setStatus("PENDING").build());
+                responseObserver.onCompleted();
+            }
+        }));
+        Booking booking = checkedInBooking(bookingId);
+        booking.setRoomChargeAmount(new BigDecimal("238.00"));
+        booking.setLegacyRoomPaymentTransactionId(null);
+        when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
+        when(chargeRepository.findByBookingIdOrderByCreatedAtAsc(bookingId)).thenReturn(List.of(charge("24.50")));
+        when(bookingRepository.updateStatusIfCurrent(bookingId, BookingStatus.CHECKOUT_PENDING, BookingStatus.CHECKED_IN))
+                .thenReturn(1);
+        assignAttemptId(UUID.randomUUID());
+
+        service.checkOut(bookingId, CARD);
+
+        BigDecimal amount = new BigDecimal(sent.get().getAmount());
+        assertThat(amount.signum()).isGreaterThan(0);                                       // greater than 0
+        assertThat(amount.stripTrailingZeros().scale()).isLessThanOrEqualTo(2);             // at most 2 decimal places
+        assertThat(amount).isLessThanOrEqualTo(new BigDecimal("50000.00"));                 // within the default maximum
+        assertThat(sent.get().getCurrencyCode()).matches("[A-Z]{3}").isEqualTo("USD");      // allowed by default
+    }
+
     @Test
     void processedButReplyLost_isRetriedWithTheSameKey_andCreatesOneTransaction() throws Exception {
         // The fake transaction-service processes the first call (it records a transaction under the
