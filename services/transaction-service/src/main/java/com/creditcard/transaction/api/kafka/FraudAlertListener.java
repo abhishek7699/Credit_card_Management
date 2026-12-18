@@ -15,10 +15,11 @@ import org.springframework.stereotype.Component;
 import java.util.UUID;
 
 /**
- * Fraud blocking: a {@code fraud.alert.raised} event voids the payment, but only while it is still
- * AUTHORIZED. A payment that is already settled (or still PENDING, declined, voided...) is left alone:
- * {@link TransactionService#voidTransaction} refuses it and this listener just logs that. The event is
- * handled once (processed_events), and the void itself is idempotent.
+ * Fraud blocking: a {@code fraud.alert.raised} event voids the payment while it is still AUTHORIZED or
+ * still PENDING (fraud-detection runs alongside authorization, so the alert can win the race; a voided
+ * PENDING payment can never become AUTHORIZED). A payment that is already settled, declined or failed is
+ * left alone: {@link TransactionService#voidTransaction} refuses it and this listener just logs that. The
+ * event is handled once (processed_events), and the void itself is idempotent.
  */
 @Component
 public class FraudAlertListener {

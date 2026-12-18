@@ -172,6 +172,57 @@ class TransactionReversalServiceTest {
     }
 
     @Test
+    void fraudVoid_ofAPendingPayment_blocksItAndWritesOneVoidedEventWithTheFraudReason() {
+        when(transactionRepository.findById(id)).thenReturn(Optional.of(tx(TransactionStatus.PENDING)));
+        transitionResult(TransactionStatus.AUTHORIZED, TransactionStatus.VOIDED, 0);
+        transitionResult(TransactionStatus.PENDING, TransactionStatus.VOIDED, 1);
+
+        service.voidTransaction(id, TransactionService.REASON_FRAUD);
+
+        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
+        verify(outboxService).append(eq("transaction.voided"), any(UUID.class), eq(id.toString()),
+                eq("TransactionVoided"), event.capture());
+        assertThat(((TransactionReversalEvent) event.getValue()).getPayload().getReasonCode()).isEqualTo("FRAUD");
+    }
+
+    @Test
+    void fraudVoid_ofAnAuthorizedPayment_neverTriesPending() {
+        when(transactionRepository.findById(id)).thenReturn(Optional.of(tx(TransactionStatus.AUTHORIZED)));
+        transitionResult(TransactionStatus.AUTHORIZED, TransactionStatus.VOIDED, 1);
+
+        service.voidTransaction(id, TransactionService.REASON_FRAUD);
+
+        verify(transactionRepository, never()).transitionStatus(eq(id), eq(TransactionStatus.PENDING),
+                eq(TransactionStatus.VOIDED), any(Instant.class));
+    }
+
+    @Test
+    void requestedVoid_ofAPendingPayment_isStillRejected() {
+        when(transactionRepository.findById(id)).thenReturn(Optional.of(tx(TransactionStatus.PENDING)));
+        transitionResult(TransactionStatus.AUTHORIZED, TransactionStatus.VOIDED, 0);
+
+        assertThatThrownBy(() -> service.voidTransaction(id, TransactionService.REASON_REQUESTED))
+                .isInstanceOf(InvalidTransactionStateException.class);
+        verify(transactionRepository, never()).transitionStatus(eq(id), eq(TransactionStatus.PENDING),
+                eq(TransactionStatus.VOIDED), any(Instant.class));
+    }
+
+    @Test
+    void fraudVoid_ofASettledOrAlreadyVoidedPayment_isRejectedOrANoOp() {
+        transitionResult(TransactionStatus.AUTHORIZED, TransactionStatus.VOIDED, 0);
+        transitionResult(TransactionStatus.PENDING, TransactionStatus.VOIDED, 0);
+
+        when(transactionRepository.findById(id)).thenReturn(Optional.of(tx(TransactionStatus.SETTLED)));
+        assertThatThrownBy(() -> service.voidTransaction(id, TransactionService.REASON_FRAUD))
+                .isInstanceOf(InvalidTransactionStateException.class);
+
+        when(transactionRepository.findById(id)).thenReturn(Optional.of(tx(TransactionStatus.VOIDED)));
+        assertThat(service.voidTransaction(id, TransactionService.REASON_FRAUD).getStatus())
+                .isEqualTo(TransactionStatus.VOIDED);
+        verify(outboxService, never()).append(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void markSettled_movesOnlyAnAuthorizedPayment() {
         when(transactionRepository.transitionStatus(eq(id), eq(TransactionStatus.AUTHORIZED),
                 eq(TransactionStatus.SETTLED), any(Instant.class))).thenReturn(1).thenReturn(0);

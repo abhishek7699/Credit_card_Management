@@ -4,6 +4,7 @@ import com.creditcard.authorization.domain.AuthorizationOutcome;
 import com.creditcard.authorization.domain.AuthorizationRecord;
 import com.creditcard.authorization.domain.CardAccount;
 import com.creditcard.authorization.domain.CardAccountStatus;
+import com.creditcard.authorization.domain.TimeoutMarker;
 import com.creditcard.authorization.processor.MastercardGatewayProcessor;
 import com.creditcard.authorization.processor.PaymentProcessor;
 import com.creditcard.authorization.processor.ProcessorDecision;
@@ -76,7 +77,8 @@ class ReversalServiceTest {
         when(cardAccountRepository.findByCardTokenForUpdate(TOKEN)).thenReturn(Optional.of(account));
         when(authorizationRecordRepository.findByTransactionId(txId)).thenReturn(List.of(record));
         ReversalService service = new ReversalService(idempotencyService,
-                new SimulatedProcessor(cardAccountRepository, authorizationRecordRepository, timeoutMarkerRepository));
+                new SimulatedProcessor(cardAccountRepository, authorizationRecordRepository, timeoutMarkerRepository),
+                timeoutMarkerRepository);
 
         service.onVoided("evt-1", txId, TOKEN);
 
@@ -92,7 +94,8 @@ class ReversalServiceTest {
         when(cardAccountRepository.findByCardTokenForUpdate(TOKEN)).thenReturn(Optional.of(account));
         when(authorizationRecordRepository.findByTransactionId(txId)).thenReturn(List.of(record));
         ReversalService service = new ReversalService(idempotencyService,
-                new SimulatedProcessor(cardAccountRepository, authorizationRecordRepository, timeoutMarkerRepository));
+                new SimulatedProcessor(cardAccountRepository, authorizationRecordRepository, timeoutMarkerRepository),
+                timeoutMarkerRepository);
 
         service.onRefunded("evt-1", txId, TOKEN);
 
@@ -101,10 +104,43 @@ class ReversalServiceTest {
     }
 
     @Test
+    void aVoidThatArrivesBeforeAnyAuthorization_leavesAMarkerSoALateAuthorizationIsSkipped() {
+        notDuplicate("TransactionVoided");
+        when(cardAccountRepository.findByCardTokenForUpdate(TOKEN)).thenReturn(Optional.of(account("500.00")));
+        when(authorizationRecordRepository.findByTransactionId(txId)).thenReturn(List.of());
+        when(timeoutMarkerRepository.existsById(txId)).thenReturn(false);
+        SimulatedProcessor simulated = new SimulatedProcessor(cardAccountRepository, authorizationRecordRepository,
+                timeoutMarkerRepository);
+
+        new ReversalService(idempotencyService, simulated, timeoutMarkerRepository).onVoided("evt-1", txId, TOKEN);
+
+        org.mockito.ArgumentCaptor<TimeoutMarker> marker = org.mockito.ArgumentCaptor.forClass(TimeoutMarker.class);
+        verify(timeoutMarkerRepository).save(marker.capture());
+        assertThat(marker.getValue().getTransactionId()).isEqualTo(txId);
+
+        // and the late authorization, which checks the marker under the card lock, decides nothing
+        when(timeoutMarkerRepository.existsById(txId)).thenReturn(true);
+        assertThat(simulated.authorize(new com.creditcard.authorization.processor.AuthorizeRequest(
+                txId, new BigDecimal("10.00"), "USD", "merchant-1", TOKEN)).getOutcome())
+                .isEqualTo(ProcessorOutcome.TIMED_OUT_SKIPPED);
+    }
+
+    @Test
+    void aVoidForAnAlreadyMarkedPayment_doesNotWriteASecondMarker() {
+        notDuplicate("TransactionVoided");
+        when(processor.releaseHold(txId, TOKEN)).thenReturn(ProcessorDecision.noAuthorization());
+        when(timeoutMarkerRepository.existsById(txId)).thenReturn(true);
+
+        new ReversalService(idempotencyService, processor, timeoutMarkerRepository).onVoided("evt-1", txId, TOKEN);
+
+        verify(timeoutMarkerRepository, never()).save(any());
+    }
+
+    @Test
     void duplicateEvents_doNothing() {
         when(idempotencyService.buildKey(any(), any())).thenReturn("k");
         when(idempotencyService.isDuplicate("k")).thenReturn(true);
-        ReversalService service = new ReversalService(idempotencyService, processor);
+        ReversalService service = new ReversalService(idempotencyService, processor, timeoutMarkerRepository);
 
         service.onVoided("evt-1", txId, TOKEN);
         service.onRefunded("evt-1", txId, TOKEN);
@@ -118,7 +154,7 @@ class ReversalServiceTest {
         notDuplicate("TransactionRefunded");
         when(processor.refund(txId, TOKEN)).thenReturn(ProcessorDecision.refundRejected("NOPE"));
 
-        new ReversalService(idempotencyService, processor).onRefunded("evt-1", txId, TOKEN);
+        new ReversalService(idempotencyService, processor, timeoutMarkerRepository).onRefunded("evt-1", txId, TOKEN);
 
         verify(processor).refund(txId, TOKEN);
     }
