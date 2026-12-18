@@ -200,10 +200,6 @@ These were named up front as out of scope for every layer until explicitly start
 Built: void (AUTHORIZED, not settled), full refund (SETTLED), automatic void on a fraud alert, all API only,
 simulator only. Left out on purpose:
 
-- **Fraud alert before authorization.** fraud-detection runs on `transaction.initiated`, concurrently with
-  authorization. An alert that arrives while the payment is still PENDING is not applied (only AUTHORIZED
-  payments are voided), so a fast alert can miss. Fix when wanted: remember the alert and void on the
-  PENDING to AUTHORIZED transition.
 - **Void racing settlement.** transaction-service learns a payment settled from the `transaction.settled`
   event. A void in the window between the batch capturing a payment and that event being consumed succeeds
   in transaction-service while settlement has already captured it. Closing it needs settlement to confirm

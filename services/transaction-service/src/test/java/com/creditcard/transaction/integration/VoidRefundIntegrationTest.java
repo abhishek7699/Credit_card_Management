@@ -160,6 +160,47 @@ class VoidRefundIntegrationTest {
     }
 
     @Test
+    void fraudAlert_whileThePaymentIsStillPending_blocksIt_andALateAuthorizationCannotAuthorizeIt() {
+        UUID id = seed(TransactionStatus.PENDING);
+
+        fraudAlertListener.onFraudAlert(alert(id), mock(Acknowledgment.class));
+        assertThat(status(id)).isEqualTo(TransactionStatus.VOIDED);
+        List<OutboxEvent> voided = events(id, "transaction.voided");
+        assertThat(voided).hasSize(1);
+        assertThat(voided.get(0).getPayload()).contains("\"reasonCode\":\"FRAUD\"");
+
+        // authorization-service's decision arrives afterwards: it must not move the payment to AUTHORIZED
+        transactionService.applyAuthorizationResult(id.toString(), "AUTHORIZED", null);
+
+        assertThat(status(id)).isEqualTo(TransactionStatus.VOIDED);
+        assertThat(events(id, "transaction.authorized")).isEmpty();   // so settlement never hears of it
+        assertThat(events(id, "transaction.status.updated")).isEmpty();
+    }
+
+    @Test
+    void fraudAlert_afterTheAuthorizationWon_stillVoidsItAsBefore() {
+        UUID id = seed(TransactionStatus.PENDING);
+        transactionService.applyAuthorizationResult(id.toString(), "AUTHORIZED", null);
+        assertThat(status(id)).isEqualTo(TransactionStatus.AUTHORIZED);
+
+        fraudAlertListener.onFraudAlert(alert(id), mock(Acknowledgment.class));
+
+        assertThat(status(id)).isEqualTo(TransactionStatus.VOIDED);
+        assertThat(events(id, "transaction.voided")).hasSize(1);
+    }
+
+    @Test
+    void anotherFraudAlert_forAnAlreadyVoidedPayment_isANoOpWithoutError() {
+        UUID id = seed(TransactionStatus.PENDING);
+
+        fraudAlertListener.onFraudAlert(alert(id), mock(Acknowledgment.class));
+        fraudAlertListener.onFraudAlert(alert(id), mock(Acknowledgment.class)); // a different alert, same payment
+
+        assertThat(status(id)).isEqualTo(TransactionStatus.VOIDED);
+        assertThat(events(id, "transaction.voided")).hasSize(1);
+    }
+
+    @Test
     void sameFraudAlertDeliveredTwice_voidsOnce() {
         UUID id = seed(TransactionStatus.AUTHORIZED);
         String message = alert(id);

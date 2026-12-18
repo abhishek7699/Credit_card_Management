@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -260,31 +261,38 @@ public class TransactionService {
      */
     @Transactional
     public Transaction voidTransaction(UUID id, String reason) {
-        return reverse(id, "void", TransactionStatus.AUTHORIZED, TransactionStatus.VOIDED,
-                TOPIC_TRANSACTION_VOIDED, EVENT_TYPE_VOIDED, reason);
+        // A fraud alert also blocks a payment still PENDING: it goes straight to VOIDED, so a late authorization
+        // result (conditional from PENDING) can never move it to AUTHORIZED. A requested void needs AUTHORIZED.
+        List<TransactionStatus> from = REASON_FRAUD.equals(reason)
+                ? List.of(TransactionStatus.AUTHORIZED, TransactionStatus.PENDING)
+                : List.of(TransactionStatus.AUTHORIZED);
+        return reverse(id, "void", from, TransactionStatus.VOIDED, TOPIC_TRANSACTION_VOIDED, EVENT_TYPE_VOIDED, reason);
     }
 
     /** Refunds the full amount of a SETTLED payment. Same rules as {@link #voidTransaction}, SETTLED→REFUNDED. */
     @Transactional
     public Transaction refundTransaction(UUID id) {
-        return reverse(id, "refund", TransactionStatus.SETTLED, TransactionStatus.REFUNDED,
+        return reverse(id, "refund", List.of(TransactionStatus.SETTLED), TransactionStatus.REFUNDED,
                 TOPIC_TRANSACTION_REFUNDED, EVENT_TYPE_REFUNDED, REASON_REQUESTED);
     }
 
-    private Transaction reverse(UUID id, String action, TransactionStatus from, TransactionStatus to,
+    /** Moves the payment from the first of {@code from} it is in to {@code to}, writing one event; see callers. */
+    private Transaction reverse(UUID id, String action, List<TransactionStatus> from, TransactionStatus to,
                                 String topic, String eventType, String reason) {
         Transaction tx = transactionRepository.findById(id).orElseThrow(() -> new TransactionNotFoundException(id));
-        if (transactionRepository.transitionStatus(id, from, to, Instant.now()) == 1) {
-            outboxService.append(topic, stableEventId(id, topic, eventType), id.toString(), eventType,
-                    reversalEvent(tx, topic, eventType, reason));
-            log.info("Transaction {} {}ed (reason {})", id, action, reason);
-            return transactionRepository.findById(id).orElseThrow(() -> new TransactionNotFoundException(id));
+        for (TransactionStatus source : from) {
+            if (transactionRepository.transitionStatus(id, source, to, Instant.now()) == 1) {
+                outboxService.append(topic, stableEventId(id, topic, eventType), id.toString(), eventType,
+                        reversalEvent(tx, topic, eventType, reason));
+                log.info("Transaction {} {}ed from {} (reason {})", id, action, source, reason);
+                return transactionRepository.findById(id).orElseThrow(() -> new TransactionNotFoundException(id));
+            }
         }
         Transaction current = transactionRepository.findById(id).orElseThrow(() -> new TransactionNotFoundException(id));
         if (current.getStatus() == to) {
             return current; // second call: nothing changes, no second event
         }
-        throw new InvalidTransactionStateException(id, action, current.getStatus(), from);
+        throw new InvalidTransactionStateException(id, action, current.getStatus(), from.get(0));
     }
 
     /**
