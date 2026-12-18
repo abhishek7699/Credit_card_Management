@@ -2,7 +2,6 @@ package com.creditcard.transaction.event;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.UUID;
 
 public class TransactionInitiatedEvent {
 
@@ -15,8 +14,9 @@ public class TransactionInitiatedEvent {
 
     public TransactionInitiatedEvent() {}
 
-    public TransactionInitiatedEvent(String traceId, Payload payload) {
-        this.eventId = UUID.randomUUID().toString();
+    /** {@code eventId} is deterministic (see TransactionService#stableEventId), so a duplicate publish is dropped by consumers. */
+    public TransactionInitiatedEvent(String eventId, String traceId, Payload payload) {
+        this.eventId = eventId;
         this.traceId = traceId;
         this.occurredAt = Instant.now();
         this.payload = payload;

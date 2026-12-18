@@ -11,7 +11,6 @@ import com.creditcard.transaction.repository.TransactionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
-import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,7 +25,8 @@ import java.util.UUID;
 public class TransactionService {
 
     private static final Logger log = LoggerFactory.getLogger(TransactionService.class);
-    private static final String TOPIC_TRANSACTION_INITIATED = "transaction.initiated";
+    public static final String TOPIC_TRANSACTION_INITIATED = "transaction.initiated";
+    private static final String EVENT_TYPE_INITIATED = "TransactionInitiated";
     public static final String TOPIC_STATUS_UPDATED = "transaction.status.updated";
     public static final String TOPIC_TRANSACTION_AUTHORIZED = "transaction.authorized";
     public static final String TOPIC_TRANSACTION_TIMED_OUT = "transaction.timed_out";
@@ -42,19 +42,16 @@ public class TransactionService {
 
     private final TokenizationService tokenizationService;
     private final TransactionRepository transactionRepository;
-    private final KafkaTemplate<String, TransactionInitiatedEvent> kafkaTemplate;
     private final OutboxService outboxService;
     private final IdempotencyKeyService idempotencyKeyService;
 
     public TransactionService(
             TokenizationService tokenizationService,
             TransactionRepository transactionRepository,
-            KafkaTemplate<String, TransactionInitiatedEvent> kafkaTemplate,
             OutboxService outboxService,
             IdempotencyKeyService idempotencyKeyService) {
         this.tokenizationService = tokenizationService;
         this.transactionRepository = transactionRepository;
-        this.kafkaTemplate = kafkaTemplate;
         this.outboxService = outboxService;
         this.idempotencyKeyService = idempotencyKeyService;
     }
@@ -105,8 +102,11 @@ public class TransactionService {
 
         Transaction saved = transactionRepository.save(tx);
 
-        TransactionInitiatedEvent event = buildInitiatedEvent(saved);
-        kafkaTemplate.send(TOPIC_TRANSACTION_INITIATED, saved.getId().toString(), event);
+        // Written to the outbox in this same DB transaction, like every other event: a commit that fails
+        // publishes nothing, and a send that fails after the commit is retried by the relay. Never a direct send.
+        UUID eventId = stableEventId(saved.getId(), TOPIC_TRANSACTION_INITIATED, EVENT_TYPE_INITIATED);
+        outboxService.append(TOPIC_TRANSACTION_INITIATED, eventId, saved.getId().toString(), EVENT_TYPE_INITIATED,
+                buildInitiatedEvent(saved, eventId));
 
         return saved.getId();
     }
@@ -340,7 +340,7 @@ public class TransactionService {
                 .flatMap(stored -> transactionRepository.findById(stored.resourceId()));
     }
 
-    private TransactionInitiatedEvent buildInitiatedEvent(Transaction tx) {
+    private TransactionInitiatedEvent buildInitiatedEvent(Transaction tx, UUID eventId) {
         TransactionInitiatedEvent.Payload payload = new TransactionInitiatedEvent.Payload();
         payload.setTransactionId(tx.getId().toString());
         payload.setCardToken(tx.getCardToken());
@@ -350,6 +350,6 @@ public class TransactionService {
         payload.setCurrencyCode(tx.getCurrencyCode());
         payload.setMerchantId(tx.getMerchantId());
 
-        return new TransactionInitiatedEvent(null, payload);
+        return new TransactionInitiatedEvent(eventId.toString(), MDC.get("traceId"), payload);
     }
 }

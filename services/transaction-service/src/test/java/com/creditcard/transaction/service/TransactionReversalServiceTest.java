@@ -11,7 +11,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.kafka.core.KafkaTemplate;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -32,7 +31,6 @@ class TransactionReversalServiceTest {
 
     @Mock private TokenizationService tokenizationService;
     @Mock private TransactionRepository transactionRepository;
-    @Mock private KafkaTemplate<String, TransactionInitiatedEvent> kafkaTemplate;
     @Mock private OutboxService outboxService;
     @Mock private IdempotencyKeyService idempotencyKeyService;
 
@@ -41,7 +39,7 @@ class TransactionReversalServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new TransactionService(tokenizationService, transactionRepository, kafkaTemplate, outboxService,
+        service = new TransactionService(tokenizationService, transactionRepository, outboxService,
                 idempotencyKeyService);
     }
 

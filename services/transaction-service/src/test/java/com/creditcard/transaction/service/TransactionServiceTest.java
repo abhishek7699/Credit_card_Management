@@ -10,7 +10,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.kafka.core.KafkaTemplate;
 
 import java.math.BigDecimal;
 import java.util.Optional;
@@ -32,9 +31,6 @@ class TransactionServiceTest {
     private TransactionRepository transactionRepository;
 
     @Mock
-    private KafkaTemplate<String, TransactionInitiatedEvent> kafkaTemplate;
-
-    @Mock
     private OutboxService outboxService;
 
     @Mock
@@ -44,7 +40,7 @@ class TransactionServiceTest {
 
     @BeforeEach
     void setUp() {
-        transactionService = new TransactionService(tokenizationService, transactionRepository, kafkaTemplate, outboxService, idempotencyKeyService);
+        transactionService = new TransactionService(tokenizationService, transactionRepository, outboxService, idempotencyKeyService);
     }
 
     @Test
@@ -138,7 +134,7 @@ class TransactionServiceTest {
     }
 
     @Test
-    void shouldPublishTransactionInitiatedEventToKafka() {
+    void shouldWriteTheTransactionInitiatedEventToTheOutboxInTheSameTransaction() {
         when(tokenizationService.tokenize(any()))
                 .thenReturn(new TokenResult("vault:v1:token123", "****-****-****-9999"));
         Transaction savedTx = buildSavedTransaction();
@@ -146,10 +142,12 @@ class TransactionServiceTest {
 
         transactionService.initiateTransaction("4999999999999999", "Alice", new BigDecimal("25.00"), "GBP", "merchant-001");
 
-        ArgumentCaptor<TransactionInitiatedEvent> eventCaptor = ArgumentCaptor.forClass(TransactionInitiatedEvent.class);
-        verify(kafkaTemplate).send(eq("transaction.initiated"), any(String.class), eventCaptor.capture());
+        ArgumentCaptor<Object> eventCaptor = ArgumentCaptor.forClass(Object.class);
+        // The key is the transaction id, so one transaction's events stay in order on one partition.
+        verify(outboxService).append(eq("transaction.initiated"), any(UUID.class), eq(savedTx.getId().toString()),
+                eq("TransactionInitiated"), eventCaptor.capture());
 
-        TransactionInitiatedEvent event = eventCaptor.getValue();
+        TransactionInitiatedEvent event = (TransactionInitiatedEvent) eventCaptor.getValue();
         assertThat(event.getEventType()).isEqualTo("TransactionInitiated");
         assertThat(event.getPayload().getTransactionId()).isEqualTo(savedTx.getId().toString());
         assertThat(event.getPayload().getCardToken()).startsWith("vault:");
@@ -158,7 +156,27 @@ class TransactionServiceTest {
     }
 
     @Test
-    void kafkaEventShouldNotContainRawPan() {
+    void theInitiatedEventIdIsDeterministic_soADuplicatePublishIsRecognised() {
+        when(tokenizationService.tokenize(any()))
+                .thenReturn(new TokenResult("vault:v1:token123", "****-****-****-9999"));
+        Transaction savedTx = buildSavedTransaction();
+        when(transactionRepository.save(any())).thenReturn(savedTx);
+
+        transactionService.initiateTransaction("4999999999999999", "Alice", new BigDecimal("25.00"), "GBP", "merchant-001");
+        transactionService.initiateTransaction("4999999999999999", "Alice", new BigDecimal("25.00"), "GBP", "merchant-001");
+
+        ArgumentCaptor<UUID> rowId = ArgumentCaptor.forClass(UUID.class);
+        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
+        verify(outboxService, times(2)).append(eq("transaction.initiated"), rowId.capture(),
+                any(String.class), eq("TransactionInitiated"), event.capture());
+        UUID expected = TransactionService.stableEventId(savedTx.getId(), "transaction.initiated", "TransactionInitiated");
+        assertThat(rowId.getAllValues()).containsOnly(expected);
+        assertThat(event.getAllValues()).extracting(e -> ((TransactionInitiatedEvent) e).getEventId())
+                .containsOnly(expected.toString());
+    }
+
+    @Test
+    void theOutboxPayloadHoldsOnlyTheTokenMaskedNumberNameAndAmount_noCardNumberOrCvv() throws Exception {
         String rawPan = "4111111111111111";
         when(tokenizationService.tokenize(rawPan))
                 .thenReturn(new TokenResult("vault:v1:opaque", "****-****-****-1111"));
@@ -166,12 +184,29 @@ class TransactionServiceTest {
 
         transactionService.initiateTransaction(rawPan, "Jane Doe", new BigDecimal("10.00"), "USD", "merchant-001");
 
-        ArgumentCaptor<TransactionInitiatedEvent> eventCaptor = ArgumentCaptor.forClass(TransactionInitiatedEvent.class);
-        verify(kafkaTemplate).send(any(), any(), eventCaptor.capture());
+        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
+        verify(outboxService).append(any(), any(UUID.class), any(), any(), event.capture());
+        String json = new com.fasterxml.jackson.databind.ObjectMapper()
+                .registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule())
+                .writeValueAsString(event.getValue());
+        assertThat(json).doesNotContain(rawPan).doesNotContainIgnoringCase("cvv")
+                .doesNotContainIgnoringCase("cvc").doesNotContainIgnoringCase("expiry");
+        // The event is built from the saved row (token, masked number, name, amount), never from the raw input.
+        assertThat(json).contains("vault:v1:savedtoken").contains("****-****-****-0000").contains("Jane Doe")
+                .contains("\"amount\":50.00");
+    }
 
-        TransactionInitiatedEvent event = eventCaptor.getValue();
-        assertThat(event.getPayload().getCardToken()).doesNotContain(rawPan);
-        assertThat(event.getPayload().getMaskedCardNumber()).doesNotContain(rawPan);
+    @Test
+    void aFailedOutboxWriteFailsTheWholeInitiation_nothingIsSentDirectly() {
+        when(tokenizationService.tokenize(any()))
+                .thenReturn(new TokenResult("vault:v1:token123", "****-****-****-9999"));
+        when(transactionRepository.save(any())).thenReturn(buildSavedTransaction());
+        doThrow(new IllegalStateException("outbox write failed")).when(outboxService)
+                .append(any(), any(), any(), any(), any());
+
+        assertThatThrownBy(() -> transactionService.initiateTransaction(
+                "4999999999999999", "Alice", new BigDecimal("25.00"), "GBP", "merchant-001"))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
