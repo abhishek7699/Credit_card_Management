@@ -27,6 +27,11 @@ public final class AuthorizeRequest {
         this.paymentToken = paymentToken;
     }
 
+    /** True only for an amount greater than zero. Null, zero and negative amounts are never authorized. */
+    public boolean hasPositiveAmount() {
+        return amount != null && amount.signum() > 0;
+    }
+
     public UUID getTransactionId() {
         return transactionId;
     }

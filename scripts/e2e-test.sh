@@ -1813,6 +1813,40 @@ step18_void_payment() {
   fi
 }
 
+# ── Step 19: A bad amount is refused with 400 and nothing is stored ───────────
+# A negative amount must never reach authorization (it would add credit). The gateway answers 400 with the
+# fixed message, no transaction row exists for it, and the same goes for zero, 3 decimals and an unknown currency.
+step19_bad_amount_is_400() {
+  info "Step 19 — Bad amounts are refused with 400"
+
+  local holder="E2E BadAmount $(date +%s)-${RANDOM}" body code count
+  local cases=("-1000.00|USD|greater than 0" "0|USD|greater than 0" "10.123|USD|at most 2 decimal places" "10.00|EUR|not supported")
+  local c amount currency expect
+  for c in "${cases[@]}"; do
+    IFS='|' read -r amount currency expect <<< "$c"
+    local resp
+    resp=$(curl -s -w '\n%{http_code}' -X POST "http://localhost:${GW_PORT}/api/v1/transactions" \
+      -H "Authorization: Bearer ${MERCHANT_JWT}" -H "Content-Type: application/json" \
+      -d "{\"cardNumber\":\"4111111111111111\",\"cardExpiry\":\"12/50\",\"cvv\":\"123\",\"cardholderName\":\"${holder}\",\"amount\":\"${amount}\",\"currencyCode\":\"${currency}\"}" 2>/dev/null)
+    code=$(echo "$resp" | tail -1)
+    body=$(echo "$resp" | sed '$d')
+    if [[ "$code" == "400" && "$body" == *"${expect}"* ]]; then
+      pass "Step 19 — amount ${amount} ${currency} returns 400 (${expect})"
+    else
+      fail "Step 19 — amount ${amount} ${currency}: expected 400 with '${expect}', got ${code}: ${body}"
+    fi
+  done
+
+  count=$(run_cockroach_sql \
+    "SELECT count(*) FROM transaction_service.transactions WHERE cardholder_name = '${holder}';" \
+    2>/dev/null | tail -1 | tr -d '[:space:]')
+  if [[ "${count:-x}" == "0" ]]; then
+    pass "Step 19 — Nothing was stored for any of the refused amounts"
+  else
+    fail "Step 19 — Expected no transaction for ${holder}, found ${count:-unknown}"
+  fi
+}
+
 # ── Summary ───────────────────────────────────────────────────────────────────
 print_summary() {
   echo ""
@@ -1877,6 +1911,7 @@ main() {
   step16_online_booking_and_staff_guard
   step17_booking_service_verifies_jwt
   step18_void_payment
+  step19_bad_amount_is_400
 
   print_summary
 }

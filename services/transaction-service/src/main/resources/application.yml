@@ -88,6 +88,10 @@ card-validation:
   reference-prefix: ""
 
 transaction:
+  # What one payment may carry, checked before anything is stored (CardInputChecks#checkAmount).
+  payment:
+    max-amount: ${TRANSACTION_MAX_AMOUNT:50000.00}
+    allowed-currencies: ${TRANSACTION_ALLOWED_CURRENCIES:USD}
   outbox:
     poll-interval-ms: ${TRANSACTION_OUTBOX_POLL_MS:500}
     max-attempts: ${TRANSACTION_OUTBOX_MAX_ATTEMPTS:5}

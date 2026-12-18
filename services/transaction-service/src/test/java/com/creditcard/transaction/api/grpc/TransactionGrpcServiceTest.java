@@ -225,7 +225,7 @@ class TransactionGrpcServiceTest {
                 .setCvv("999")
                 .setCardholderName("John Smith")
                 .setAmount("200.00")
-                .setCurrencyCode("EUR")
+                .setCurrencyCode("USD")
                 .build();
 
         transactionGrpcService.initiateTransaction(request, responseObserver);
@@ -235,7 +235,7 @@ class TransactionGrpcServiceTest {
                 eq("4111111111111111"),
                 eq("John Smith"),
                 any(),
-                eq("EUR"),
+                eq("USD"),
                 any(),
                 any()
         );

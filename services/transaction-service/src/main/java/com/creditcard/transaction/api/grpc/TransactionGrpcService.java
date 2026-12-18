@@ -115,10 +115,12 @@ public class TransactionGrpcService extends TransactionServiceGrpc.TransactionSe
             return;
         }
 
-        // Basic card checks (Luhn, number length, expiry, CVV), before anything is tokenized or stored. The
+        // Basic card and amount checks (Luhn, number length, expiry, CVV, amount, currency), before anything is tokenized or stored. The
         // messages are fixed text, never the card data, so they can go straight back to the caller as a 400.
         try {
             cardInputChecks.check(request.getCardNumber(), request.getCardExpiry(), request.getCvv());
+            // The amount and currency too: a negative or oversized amount must never reach authorization or the DB.
+            cardInputChecks.checkAmount(request.getAmount(), request.getCurrencyCode());
         } catch (IllegalArgumentException e) {
             responseObserver.onError(Status.INVALID_ARGUMENT.withDescription(e.getMessage()).asRuntimeException());
             return;
