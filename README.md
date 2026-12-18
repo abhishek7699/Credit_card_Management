@@ -96,8 +96,10 @@ and booking, settlement and notification react. A settlement run (nightly at 23:
 
 ## Reliability and security
 
-- **Transactional outbox**: `transaction-service` writes each event in the same database transaction as the
-  state change and a relay publishes it, so an outcome is never lost or half-applied.
+- **Transactional outbox**: `transaction-service` writes every event, including `transaction.initiated`, in the
+  same database transaction as the state change. It is published right after commit and a relay retries
+  anything not sent, so an event is never lost, never sent for a transaction that did not commit, and
+  carries a deterministic event id so a duplicate publish is dropped by consumers.
 - **Idempotency**: `Idempotency-Key` on payment and booking creation; every Kafka consumer records processed
   event ids, so redelivery is harmless; void and refund are safe to repeat.
 - **300 s PENDING sweep**: a payment still PENDING after 300 seconds is failed with reason `TIMEOUT`, its credit
@@ -153,6 +155,23 @@ Guest card validation is off by default (CI and the e2e need no credentials). To
 `cd frontend && npm test`, `npm run e2e:mocked` (Playwright, no Docker) and `npm run e2e` (live, needs the stack
 and `DEMO_FRONT_DESK_PASSWORD`). `./scripts/k8s-up.sh` then `./scripts/e2e-test.sh --target kind` runs the
 payment core on a local `kind` cluster.
+
+## Design notes
+
+**Deterministic card tokens.** Vault Transit encrypts a card number with a fixed derivation context
+(`convergent_encryption`), so the same card always gets the same token. That is deliberate: fraud-detection's
+velocity rule counts transactions per card, and authorization finds the card account by token, and neither can
+do that with a different token each time. The trade-off is linkability: anyone who can read the database can
+tell that two transactions used the same card (though not which card). Mitigation today: database access is
+restricted and the token is never shown through the API (only the masked number). A production system could
+keep random tokens and give services a separate keyed fingerprint (an HMAC of the card number) for matching,
+so a leaked token alone would not link anything.
+
+**Void and refund idempotency is state-based.** Calling void or refund twice is safe because the status
+change is a conditional update (`AUTHORIZED` to `VOIDED`, `SETTLED` to `REFUNDED`): the second call finds the
+payment already in the target state, returns it, and writes no second event. That works because a refund is
+always the full amount. **Partial refunds would need their own idempotency keys** (one per refund request),
+because "already refunded" would no longer say whether this particular refund was applied.
 
 ## Known limitations
 

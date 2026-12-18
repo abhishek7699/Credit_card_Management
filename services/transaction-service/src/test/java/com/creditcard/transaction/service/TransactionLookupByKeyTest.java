@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.kafka.core.KafkaTemplate;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -28,9 +27,6 @@ class TransactionLookupByKeyTest {
     private TransactionRepository transactionRepository;
 
     @Mock
-    private KafkaTemplate<String, TransactionInitiatedEvent> kafkaTemplate;
-
-    @Mock
     private OutboxService outboxService;
 
     @Mock
@@ -40,7 +36,7 @@ class TransactionLookupByKeyTest {
 
     @BeforeEach
     void setUp() {
-        transactionService = new TransactionService(tokenizationService, transactionRepository, kafkaTemplate,
+        transactionService = new TransactionService(tokenizationService, transactionRepository,
                 outboxService, idempotencyKeyService);
     }
 
