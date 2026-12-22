@@ -25,7 +25,7 @@ gate and runs a live end-to-end test. **It runs locally with Docker Compose** (s
 | Frontend | React, TypeScript, Redux Toolkit Query, Vite |
 | Observability | Micrometer, Prometheus, Grafana, Zipkin |
 | Testing | JUnit 5, Testcontainers, `@EmbeddedKafka`, WireMock, JaCoCo, Vitest, Playwright |
-| Deployment | Docker Compose (current), `kind` and GKE (payment core only, see [Limitations](#known-limitations)) |
+| Deployment | Docker Compose (current), `kind` and GKE manifests for all 8 services (frontends run with Compose only, see [Limitations](#known-limitations)) |
 
 ## Architecture
 
@@ -158,7 +158,7 @@ Guest card validation is off by default (CI and the e2e need no credentials). To
 **Tests.** `./gradlew build` (unit and integration, with the coverage gate; Testcontainers needs Docker),
 `cd frontend && npm test`, `npm run e2e:mocked` (Playwright, no Docker) and `npm run e2e` (live, needs the stack
 and `DEMO_FRONT_DESK_PASSWORD`). `./scripts/k8s-up.sh` then `./scripts/e2e-test.sh --target kind` runs the
-payment core on a local `kind` cluster.
+full backend on a local `kind` cluster (needs the `DEMO_*_PASSWORD` values in `.env`; see [docs/GKE.md](docs/GKE.md#secrets)).
 
 ## Design notes
 
@@ -194,8 +194,8 @@ because "already refunded" would no longer say whether this particular refund wa
 - **Card testing.** The public booking route is only limited per IP; before real use it needs a stricter limit
   and a bot check.
 - **Void racing settlement**: a void landing just as the batch captures a payment can succeed after the capture.
-- **GKE** shows an earlier version: only the seven payment-core services are deployed there ([docs/GKE.md](docs/GKE.md)).
-  `booking-service` and the frontends run with Compose only.
+- **GKE** manifests cover the eight backend services but the frontends run with Compose only ([docs/GKE.md](docs/GKE.md)).
+  The GKE path has been rehearsed on `kind` only, not deployed.
 - No staff screens for void and refund yet (API only); partial refunds are not supported.
 
 More deferred work is in [docs/BACKLOG.md](docs/BACKLOG.md).

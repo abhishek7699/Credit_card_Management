@@ -1,4 +1,4 @@
-# Base: the 7 service Deployments + Services, each committed at replicas: 2 --
+# Base: the 8 service Deployments + Services, each committed at replicas: 2 --
 # that's the production/GKE default. Moved here (from a flat k8s/<service>/
 # layout) because Kustomize's default load restrictor refuses to let a
 # kustomization reference files outside its own directory tree -- a base
@@ -19,6 +19,9 @@ resources:
   - api-gateway/service.yaml
   - authorization-service/deployment.yaml
   - authorization-service/service.yaml
+  - booking-service/configmap.yaml
+  - booking-service/deployment.yaml
+  - booking-service/service.yaml
   - fraud-detection-service/deployment.yaml
   - fraud-detection-service/service.yaml
   - notification-service/deployment.yaml

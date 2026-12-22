@@ -124,16 +124,54 @@ spec:
                 secretKeyRef:
                   name: transaction-service-secrets
                   key: vault-token
+            # ── Mastercard Account Validation (sandbox), OFF unless `mastercard-secrets` exists ──
+            # scripts/k8s-secrets.sh creates that Secret only when MASTERCARD_DEV_* are set in .env.
+            # Every reference below is optional: with no Secret these variables are simply unset, the
+            # `dev` profile (which turns card-validation on) is not activated, and a well-formed card
+            # passes without calling Mastercard. The credentials come only from the Secret, never from a
+            # ConfigMap or the image. With the Secret present, the dev profile is on and the service
+            # refuses to start if any MASTERCARD_DEV_* value is missing.
+            - name: SPRING_PROFILES_ACTIVE
+              valueFrom:
+                secretKeyRef:
+                  name: mastercard-secrets
+                  key: spring-profiles-active
+                  optional: true
+            - name: MASTERCARD_DEV_CONSUMER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: mastercard-secrets
+                  key: consumer-key
+                  optional: true
+            - name: MASTERCARD_DEV_KEY_ALIAS
+              valueFrom:
+                secretKeyRef:
+                  name: mastercard-secrets
+                  key: key-alias
+                  optional: true
+            - name: MASTERCARD_DEV_KEYSTORE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mastercard-secrets
+                  key: keystore-password
+                  optional: true
+            # Where the Secret's dev.p12 key is mounted (below). Not a secret itself.
+            - name: MASTERCARD_DEV_KEY_PATH
+              value: /run/mastercard/dev.p12
+          volumeMounts:
+            - name: mastercard
+              mountPath: /run/mastercard
+              readOnly: true
           resources:
             requests:
-              cpu: "150m"
+              cpu: 250m
               memory: "384Mi"
             limits:
-              cpu: "500m"
+              cpu: "2"
               memory: "512Mi"
           # Gives slow cold starts (observed: all 7 services starting at once
           # on a single kind node can push JVM startup well past a minute
-          # under CPU contention) up to 5 minutes to pass readiness once,
+          # under CPU contention) up to 15 minutes to pass readiness once,
           # before the steady-state liveness probe's own tighter timing
           # takes over -- without this, the liveness probe kills otherwise-
           # healthy pods mid-startup.
@@ -142,7 +180,7 @@ spec:
               path: /actuator/health/readiness
               port: 8081
             periodSeconds: 10
-            failureThreshold: 30
+            failureThreshold: 90
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
@@ -157,3 +195,11 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 10
             failureThreshold: 3
+      volumes:
+        # The .p12 signing key, from the optional `mastercard-secrets` Secret (read-only mount; an
+        # empty directory when the Secret is absent).
+        - name: mastercard
+          secret:
+            secretName: mastercard-secrets
+            optional: true
+            defaultMode: 0400

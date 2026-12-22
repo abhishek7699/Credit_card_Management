@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds all 7 service images, pushes them to Artifact Registry, and applies
+# Builds all 8 service images, pushes them to Artifact Registry, and applies
 # the full stack to a GKE cluster via k8s/overlays/gke (same manifests as
 # the local kind rehearsal, replicas: 2, images from a real registry).
 #
@@ -25,7 +25,7 @@ IFS=$'\n\t'
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAMESPACE="credit-card"
-SERVICES=(transaction-service authorization-service fraud-detection-service notification-service settlement-service reporting-service api-gateway)
+SERVICES=(transaction-service authorization-service fraud-detection-service notification-service settlement-service reporting-service booking-service api-gateway)
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -49,17 +49,11 @@ REGISTRY="${AR_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}"
 
 info "Target: ${REGISTRY} (tag ${TAG}), namespace ${NAMESPACE}"
 
-# ── Load dev env vars (DB_USERNAME, DB_PASSWORD, VAULT_DEV_ROOT_TOKEN) ────────
-if [[ -f "${REPO_ROOT}/.env" ]]; then
-  info "Loading ${REPO_ROOT}/.env"
-  set -a; source "${REPO_ROOT}/.env"; set +a
-elif [[ -f "${REPO_ROOT}/.env.example" ]]; then
-  info ".env not found -- falling back to .env.example (dev-only defaults, see SECURITY.md)"
-  set -a; source "${REPO_ROOT}/.env.example"; set +a
-else
-  fail "Neither .env nor .env.example found at ${REPO_ROOT}"
-fi
-: "${DB_USERNAME:?}" "${DB_PASSWORD:-}" "${VAULT_DEV_ROOT_TOKEN:?}"
+# ── Secrets (never committed, no fallbacks) ───────────────────────────────────
+# scripts/k8s-secrets.sh builds every Secret from your local .env (and the Mastercard
+# .p12, if configured) and stops loudly if something is missing.
+"${REPO_ROOT}/scripts/k8s-secrets.sh"
+pass "Secrets applied"
 
 # ── Build jars (bootJar only, same as scripts/k8s-up.sh) ──────────────────────
 info "Building service jars (./gradlew bootJar)"
@@ -73,64 +67,11 @@ for svc in "${SERVICES[@]}"; do
   docker build --platform linux/amd64 -q -f "services/${svc}/Dockerfile" -t "${REGISTRY}/${svc}:${TAG}" . >/dev/null
   docker push -q "${REGISTRY}/${svc}:${TAG}" >/dev/null
 done
-pass "All 7 images built and pushed"
+pass "All 8 images built and pushed"
 
 # ── Namespace ──────────────────────────────────────────────────────────────────
 kubectl apply -f "${REPO_ROOT}/k8s/namespace.yaml"
 
-# ── Secrets (generated here, never committed -- same values/shape as
-#    scripts/k8s-up.sh, which is the source of truth for what each service
-#    actually needs) ────────────────────────────────────────────────────────
-info "Generating Secrets from DB_USERNAME/DB_PASSWORD/VAULT_DEV_ROOT_TOKEN"
-
-kubectl create secret generic vault-secrets -n "${NAMESPACE}" \
-  --from-literal=VAULT_DEV_ROOT_TOKEN="${VAULT_DEV_ROOT_TOKEN}" \
-  --dry-run=client -o yaml | kubectl apply -f -
-
-kubectl create secret generic transaction-service-secrets -n "${NAMESPACE}" \
-  --from-literal=datasource-url="jdbc:postgresql://cockroachdb:26257/defaultdb?sslmode=disable&currentSchema=transaction_service" \
-  --from-literal=datasource-username="${DB_USERNAME}" \
-  --from-literal=datasource-password="${DB_PASSWORD}" \
-  --from-literal=kafka-bootstrap-servers="kafka:9092" \
-  --from-literal=vault-addr="http://vault:8200" \
-  --from-literal=vault-host="vault" \
-  --from-literal=vault-port="8200" \
-  --from-literal=vault-scheme="http" \
-  --from-literal=vault-token="${VAULT_DEV_ROOT_TOKEN}" \
-  --dry-run=client -o yaml | kubectl apply -f -
-
-for svc in authorization-service fraud-detection-service notification-service; do
-  schema="${svc//-/_}"
-  kubectl create secret generic "${svc}-secrets" -n "${NAMESPACE}" \
-    --from-literal=SPRING_DATASOURCE_URL="jdbc:postgresql://cockroachdb:26257/defaultdb?sslmode=disable&currentSchema=${schema}" \
-    --from-literal=SPRING_DATASOURCE_USERNAME="${DB_USERNAME}" \
-    --from-literal=SPRING_DATASOURCE_PASSWORD="${DB_PASSWORD}" \
-    --from-literal=SPRING_KAFKA_BOOTSTRAP_SERVERS="kafka:9092" \
-    --dry-run=client -o yaml | kubectl apply -f -
-done
-
-kubectl create secret generic settlement-service-secrets -n "${NAMESPACE}" \
-  --from-literal=SPRING_DATASOURCE_URL="jdbc:postgresql://cockroachdb:26257/defaultdb?sslmode=disable&currentSchema=settlement_service" \
-  --from-literal=SPRING_DATASOURCE_USERNAME="${DB_USERNAME}" \
-  --from-literal=SPRING_DATASOURCE_PASSWORD="${DB_PASSWORD}" \
-  --from-literal=SPRING_KAFKA_BOOTSTRAP_SERVERS="kafka:9092" \
-  --dry-run=client -o yaml | kubectl apply -f -
-
-kubectl create secret generic reporting-service-secrets -n "${NAMESPACE}" \
-  --from-literal=SPRING_DATASOURCE_URL="jdbc:postgresql://cockroachdb:26257/defaultdb?sslmode=disable&currentSchema=settlement_service" \
-  --from-literal=SPRING_DATASOURCE_USERNAME="${DB_USERNAME}" \
-  --from-literal=SPRING_DATASOURCE_PASSWORD="${DB_PASSWORD}" \
-  --dry-run=client -o yaml | kubectl apply -f -
-
-kubectl create secret generic api-gateway-secrets -n "${NAMESPACE}" \
-  --from-literal=REDIS_HOST="redis" \
-  --from-literal=REDIS_PORT="6379" \
-  --from-literal=AUTH_SERVICE_JWKS_URI="http://auth-mock:9000/.well-known/jwks.json" \
-  --from-literal=TRANSACTION_SERVICE_GRPC_ADDRESS="static://transaction-service:9090" \
-  --from-literal=REPORTING_SERVICE_URL="http://reporting-service:8086" \
-  --dry-run=client -o yaml | kubectl apply -f -
-
-pass "Secrets applied"
 
 # ── Infra, then wait for it ────────────────────────────────────────────────────
 info "Applying infra manifests"
@@ -150,7 +91,7 @@ info "Applying service manifests (k8s/overlays/gke)"
 kubectl apply -k "${REPO_ROOT}/k8s/overlays/gke"
 
 info "Waiting for every pod in namespace '${NAMESPACE}' to be Ready (this can take a few minutes)"
-kubectl wait --for=condition=ready pod --all -n "${NAMESPACE}" --timeout=300s
+kubectl wait --for=condition=ready pod --all -n "${NAMESPACE}" --timeout=900s
 pass "All pods Ready"
 
 echo ""

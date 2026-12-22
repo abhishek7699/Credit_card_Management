@@ -16,6 +16,9 @@ images:
   - name: credit-card/authorization-service
     newName: ${AR_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/authorization-service
     newTag: ${TAG}
+  - name: credit-card/booking-service
+    newName: ${AR_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/booking-service
+    newTag: ${TAG}
   - name: credit-card/fraud-detection-service
     newName: ${AR_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/fraud-detection-service
     newTag: ${TAG}
@@ -46,6 +49,13 @@ patches:
   - target:
       kind: Deployment
       name: authorization-service
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
+  - target:
+      kind: Deployment
+      name: booking-service
     patch: |-
       - op: replace
         path: /spec/template/spec/containers/0/imagePullPolicy

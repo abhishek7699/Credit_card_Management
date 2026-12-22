@@ -30,6 +30,12 @@ spec:
         - name: wait-for-settlement-service
           image: busybox:1.36
           command: ['sh', '-c', 'until nc -z settlement-service 8085; do echo waiting for settlement-service; sleep 2; done']
+        # The admin dashboard reads booking tables as the read-only reporting_ro user, which
+        # booking-service's V17 migration creates. Wait until booking-service is up (its migrations
+        # have run) so the dashboard never starts against a user that does not exist yet.
+        - name: wait-for-booking-service
+          image: busybox:1.36
+          command: ['sh', '-c', 'until nc -z booking-service 8092; do echo waiting for booking-service; sleep 2; done']
       containers:
         - name: reporting-service
           image: credit-card/reporting-service:local
@@ -50,20 +56,20 @@ spec:
                 name: reporting-service-secrets
           resources:
             requests:
-              cpu: 150m
+              cpu: 250m
               memory: 384Mi
             limits:
-              cpu: 500m
+              cpu: "2"
               memory: 512Mi
           # See transaction-service/deployment.yaml for why: gives a slow
-          # cold start up to 5 minutes before the liveness probe's own
+          # cold start up to 15 minutes before the liveness probe's own
           # tighter steady-state timing takes over.
           startupProbe:
             httpGet:
               path: /actuator/health/readiness
               port: 8091
             periodSeconds: 10
-            failureThreshold: 30
+            failureThreshold: 90
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness

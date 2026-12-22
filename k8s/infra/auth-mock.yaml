@@ -1,21 +1,16 @@
-# In-cluster JWT/JWKS mock for the e2e suite's --target kind path.
+# In-cluster dev login / JWKS issuer for the staff UI and the e2e suite's --target kind path.
+# Dev only, NOT a real identity provider (see SECURITY.md).
 #
-# This replaces reaching a host-side Docker container via host.docker.internal
-# (Docker-Desktop-specific, and not what a real deployment looks like -- GKE
-# has no host.docker.internal at all). More importantly, it fixes a real bug
-# that reaching the mock from the cluster never would have: the RSA keypair is
-# generated ONCE here, at pod startup, and stays stable for the life of this
-# pod -- not regenerated on every scripts/e2e-test.sh invocation. api-gateway's
-# JwtDecoder caches the JWKS it fetches; with a keypair that changed on every
-# test run, any run after the first one against an already-warm gateway pod
-# would fail JWT signature validation against the (now-stale) cached key. That
-# was confirmed directly: scripts/e2e-test.sh --target kind run 2+ against a
-# kind cluster that had already run once reproducibly failed with
-# `BadJWSException: Signed JWT rejected: Invalid signature` once Spring
-# Security DEBUG logging was turned on to look. Tying the keypair's lifetime
-# to this pod (and therefore to the cluster's lifetime, same as every other
-# infra component) removes the mismatch entirely -- as long as this pod hasn't
-# restarted, the JWKS it serves never changes.
+# It runs scripts/dev-auth-mock.py, the same file docker-compose uses, mounted from the
+# `auth-mock-script` ConfigMap that scripts/k8s-secrets.sh builds from that file (one copy, no
+# drift). The script generates one RSA keypair at process start and serves its JWKS; a caller gets
+# a token from POST /dev/login only with the demo password for the role it asks for. The keypair
+# lives as long as this pod, so api-gateway's cached JWKS stays valid between e2e runs.
+#
+# Passwords: each DEMO_*_PASSWORD comes from the `auth-mock-secrets` Secret (scripts/k8s-secrets.sh,
+# from your local .env). There is deliberately no default and no `optional: true`: if the Secret or a
+# key is missing the pod fails with CreateContainerConfigError, and the script itself also exits
+# when a password is empty.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -43,66 +38,42 @@ spec:
             - -c
             - |
               set -e
-              mkdir -p /data
-              openssl genrsa -out /data/private.pem 2048
               pip install --quiet --disable-pip-version-check --root-user-action=ignore cryptography
-              cat > /data/gen_jwks.py <<'PYEOF'
-              import json, base64
-              from cryptography.hazmat.primitives.serialization import load_pem_private_key
-
-              with open("/data/private.pem", "rb") as f:
-                  priv = load_pem_private_key(f.read(), password=None)
-
-              pub_nums = priv.public_key().public_numbers()
-
-              def to_b64(n):
-                  raw = n.to_bytes((n.bit_length() + 7) // 8, "big")
-                  return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
-
-              jwk = {
-                  "kty": "RSA",
-                  "kid": "e2e-key-1",
-                  "use": "sig",
-                  "alg": "RS256",
-                  "n": to_b64(pub_nums.n),
-                  "e": to_b64(pub_nums.e),
-              }
-
-              with open("/data/jwks.json", "w") as f:
-                  json.dump({"keys": [jwk]}, f)
-              print("JWKS written")
-              PYEOF
-              python3 /data/gen_jwks.py
-              cat > /data/serve.py <<'PYEOF'
-              import http.server, json, pathlib
-
-              class H(http.server.BaseHTTPRequestHandler):
-                  def do_GET(self):
-                      jwks = pathlib.Path('/data/jwks.json').read_text()
-                      if self.path in ('/oauth2/jwks', '/.well-known/jwks.json'):
-                          body = jwks.encode()
-                      elif self.path == '/.well-known/openid-configuration':
-                          body = json.dumps({'issuer':'http://auth-mock:9000','jwks_uri':'http://auth-mock:9000/oauth2/jwks'}).encode()
-                      else:
-                          self.send_response(404); self.end_headers(); return
-                      self.send_response(200)
-                      self.send_header('Content-Type','application/json')
-                      self.end_headers()
-                      self.wfile.write(body)
-                  def log_message(self, *a): pass
-
-              http.server.HTTPServer(('0.0.0.0', 9000), H).serve_forever()
-              PYEOF
-              exec python3 /data/serve.py
+              exec python3 /app/dev-auth-mock.py
+          env:
+            - name: DEMO_FRONT_DESK_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: auth-mock-secrets
+                  key: DEMO_FRONT_DESK_PASSWORD
+            - name: DEMO_HOUSEKEEPING_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: auth-mock-secrets
+                  key: DEMO_HOUSEKEEPING_PASSWORD
+            - name: DEMO_MERCHANT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: auth-mock-secrets
+                  key: DEMO_MERCHANT_PASSWORD
+            - name: DEMO_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: auth-mock-secrets
+                  key: DEMO_ADMIN_PASSWORD
           ports:
             - containerPort: 9000
               name: http
+          volumeMounts:
+            - name: script
+              mountPath: /app
+              readOnly: true
           resources:
             requests:
-              cpu: 50m
+              cpu: 100m
               memory: 128Mi
             limits:
-              cpu: 250m
+              cpu: 500m
               memory: 256Mi
           readinessProbe:
             httpGet:
@@ -120,6 +91,10 @@ spec:
             initialDelaySeconds: 30
             periodSeconds: 15
             failureThreshold: 6
+      volumes:
+        - name: script
+          configMap:
+            name: auth-mock-script
 ---
 apiVersion: v1
 kind: Service

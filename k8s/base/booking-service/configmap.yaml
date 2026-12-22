@@ -1,0 +1,13 @@
+# Non-secret settings for booking-service. Its Secret (DB credentials, Kafka) is
+# booking-service-secrets, created by scripts/k8s-secrets.sh.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: booking-service-config
+  namespace: credit-card
+data:
+  TRANSACTION_SERVICE_GRPC_ADDRESS: "static://transaction-service:9090"
+  # booking-service checks the staff JWT itself, against the same JWKS as api-gateway. The issuer is what
+  # scripts/dev-auth-mock.py stamps into every token (a fixed string, not the Service name).
+  AUTH_SERVICE_JWKS_URI: "http://auth-mock:9000/.well-known/jwks.json"
+  AUTH_SERVICE_ISSUER: "http://auth-service:9000"

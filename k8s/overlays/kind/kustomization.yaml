@@ -12,6 +12,8 @@ replicas:
     count: 1
   - name: authorization-service
     count: 1
+  - name: booking-service
+    count: 1
   - name: fraud-detection-service
     count: 1
   - name: notification-service
@@ -22,3 +24,25 @@ replicas:
     count: 1
   - name: transaction-service
     count: 1
+
+# Kind-only tuning for a single, shared laptop node. NOT applied on GKE (the gke overlay inherits the
+# base unchanged: CPU limit 2, default probe timeouts).
+#   - CPU limit 1 core per service: eight JVMs bursting at the base's limit of 2 can starve infra
+#     (cockroach, vault) on a small Docker VM.
+#   - 5 s probe timeouts (default is 1 s): health endpoints answer slowly while every JVM starts at once.
+patches:
+  - target:
+      kind: Deployment
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/cpu
+        value: "1"
+      - op: add
+        path: /spec/template/spec/containers/0/startupProbe/timeoutSeconds
+        value: 5
+      - op: add
+        path: /spec/template/spec/containers/0/livenessProbe/timeoutSeconds
+        value: 5
+      - op: add
+        path: /spec/template/spec/containers/0/readinessProbe/timeoutSeconds
+        value: 5
