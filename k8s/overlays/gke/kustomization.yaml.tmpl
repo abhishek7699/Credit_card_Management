@@ -12,28 +12,28 @@ resources:
 images:
   - name: credit-card/api-gateway
     newName: ${AR_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/api-gateway
-    newTag: ${TAG}
+    newTag: "${TAG}"
   - name: credit-card/authorization-service
     newName: ${AR_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/authorization-service
-    newTag: ${TAG}
+    newTag: "${TAG}"
   - name: credit-card/booking-service
     newName: ${AR_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/booking-service
-    newTag: ${TAG}
+    newTag: "${TAG}"
   - name: credit-card/fraud-detection-service
     newName: ${AR_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/fraud-detection-service
-    newTag: ${TAG}
+    newTag: "${TAG}"
   - name: credit-card/notification-service
     newName: ${AR_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/notification-service
-    newTag: ${TAG}
+    newTag: "${TAG}"
   - name: credit-card/reporting-service
     newName: ${AR_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/reporting-service
-    newTag: ${TAG}
+    newTag: "${TAG}"
   - name: credit-card/settlement-service
     newName: ${AR_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/settlement-service
-    newTag: ${TAG}
+    newTag: "${TAG}"
   - name: credit-card/transaction-service
     newName: ${AR_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/transaction-service
-    newTag: ${TAG}
+    newTag: "${TAG}"
 
 patches:
   # The kind-only imagePullPolicy: Never (never pull, only use kind's
