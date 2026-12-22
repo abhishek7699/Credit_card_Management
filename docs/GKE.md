@@ -2,7 +2,7 @@
 
 A minimal, cost-conscious path to a real GKE deployment of the same stack
 `scripts/k8s-up.sh` runs locally on kind: a zonal cluster with a single
-spot node pool (cheap, preemptible), one Artifact Registry repo for the 7
+spot node pool (cheap, preemptible), one Artifact Registry repo for the 8
 service images, and a $5 budget alert so a forgotten demo cluster can't
 run away on cost. Not hardened for production — same dev-only secrets
 posture as the rest of this repo (see [SECURITY.md](../SECURITY.md)).
@@ -21,7 +21,7 @@ gcloud config set project "${GCP_PROJECT_ID}"
 # Enable the APIs this needs
 gcloud services enable container.googleapis.com artifactregistry.googleapis.com
 
-# Artifact Registry repo for the 7 service images. The name doesn't have
+# Artifact Registry repo for the 8 service images. The name doesn't have
 # to be "credit-card" -- gke-deploy.sh's AR_REPO env var (default
 # credit-card) just needs to match whatever you create here.
 gcloud artifacts repositories create credit-card \
@@ -35,14 +35,15 @@ gcloud container clusters create credit-card-demo \
   --zone "${GKE_ZONE}" \
   --num-nodes 0
 
-# Spot node pool: 2 x e2-medium is enough for this stack's resource
-# requests (~4.3Gi/6.5Gi across infra + 7 services at 2 replicas each --
-# same budget as the kind cluster, see k8s/base/*/deployment.yaml)
+# Spot node pool: 2 x e2-standard-4. At replicas: 2 the 8 services request
+# ~4 CPU and ~6Gi, plus ~1 CPU and ~2Gi for infra, which does not fit on
+# e2-medium (2 vCPU each). Services request 250m CPU (limit 2) because a
+# Spring Boot JVM needs a CPU burst to start; a tight limit throttles it.
 gcloud container node-pools create spot-pool \
   --cluster credit-card-demo \
   --zone "${GKE_ZONE}" \
   --spot \
-  --machine-type e2-medium \
+  --machine-type e2-standard-4 \
   --num-nodes 2
 
 # Point kubectl at it
@@ -58,6 +59,58 @@ gcloud billing budgets create \
   --threshold-rule=percent=1.0
 ```
 
+## Secrets
+
+No Secret is committed, and nothing falls back to `.env.example`. One script
+creates all of them in whichever cluster your kubectl context points at, from
+your local `.env` (git-ignored):
+
+```bash
+./scripts/k8s-secrets.sh
+```
+
+`scripts/gke-deploy.sh` (and `scripts/k8s-up.sh` for kind) run it for you
+before building anything, so a missing value stops the deploy up front. It
+refuses to run if one is missing, and it rejects the `change-me-*` placeholder
+passwords from `.env.example`.
+
+| In `.env` | Required | Used for |
+|---|---|---|
+| `DB_USERNAME`, `DB_PASSWORD` (may be empty, must be declared), `VAULT_DEV_ROOT_TOKEN` | yes | every service's DB and Vault access |
+| `DEMO_FRONT_DESK_PASSWORD`, `DEMO_HOUSEKEEPING_PASSWORD`, `DEMO_MERCHANT_PASSWORD`, `DEMO_ADMIN_PASSWORD` | yes | `auth-mock-secrets`: the in-cluster dev login (`k8s/infra/auth-mock.yaml`) has no default passwords and will not start without them |
+| `MASTERCARD_DEV_CONSUMER_KEY`, `MASTERCARD_DEV_KEY_PATH` (the `.p12`, e.g. in `~/.mastercard`), `MASTERCARD_DEV_KEY_ALIAS`, `MASTERCARD_DEV_KEYSTORE_PASSWORD` | all four or none | `mastercard-secrets` |
+
+**Mastercard is off unless that Secret exists.** With none of the four set, the
+script creates no `mastercard-secrets` (and deletes a stale one), and
+transaction-service skips real card validation: a well-formed card passes. With
+all four set, the Secret holds the `.p12` and its credentials;
+transaction-service mounts the `.p12` read-only at `/run/mastercard/dev.p12`,
+reads the rest as environment variables, and switches on the `dev` profile
+from the Secret. The key never goes into a ConfigMap or an image. Partly set
+is an error, not a guess.
+
+Other services that need the cluster's pieces:
+
+- **booking-service** has the same shape as the others (Deployment, Service,
+  ConfigMap `booking-service-config` for non-secret settings, Secret
+  `booking-service-secrets`). api-gateway reaches it through
+  `BOOKING_SERVICE_URL`.
+- **reporting-service** reads booking tables through the read-only
+  `reporting_ro` DB user (created by booking-service's V17 migration; no
+  password on the `--insecure` CockroachDB). Its Secret carries
+  `REPORTING_BOOKING_DB_URL` and `REPORTING_BOOKING_DB_USERNAME`, and it waits
+  for booking-service to be up so that user exists.
+
+## Startup
+
+Spring Boot plus Flyway migrations on a cold, shared node can take many
+minutes, and a pod killed mid-migration just starts over. Rather than a
+separate migration Job, every service keeps its Flyway-on-start behaviour and
+has a **startup probe that allows 15 minutes** (`periodSeconds: 10` x
+`failureThreshold: 90`); the liveness probe only takes over after the pod
+has been ready once. CPU is `requests: 250m`, `limits: 2` (a 500m limit
+throttled the JVM during startup).
+
 ## Deploy
 
 ```bash
@@ -67,7 +120,7 @@ GCP_PROJECT_ID=my-project AR_REPO=credit-card ./scripts/gke-deploy.sh
 (`AR_REPO` only needs to be set if your repo isn't named `credit-card`
 — pass whatever you actually created above.)
 
-Builds all 7 service jars, builds and pushes their images to Artifact
+Builds all 8 service jars, builds and pushes their images to Artifact
 Registry, then applies the full stack via `k8s/overlays/gke` (the same
 manifests as kind, at the base's `replicas: 2`, with images rewritten to
 the registry path instead of a local-only one). See

@@ -117,6 +117,8 @@ start_port_forwards() {
   start_port_forward notification-service "${NOTIF_MGMT}:8084"
   start_port_forward settlement-service "${SETTLE_MGMT}:8085"
   start_port_forward reporting-service "${REPORT_PORT}:8086" "${REPORT_MGMT}:8091"
+  start_port_forward booking-service "${BOOKING_MGMT}:8092"
+  start_port_forward auth-mock "${AUTH_MOCK_PORT}:9000"
   start_port_forward vault "8200:8200"
   sleep 3
 }
@@ -180,12 +182,7 @@ step2_health_checks() {
   wait_http "reporting-service"       "http://localhost:${REPORT_MGMT}/actuator/health" 180 || { fail "Step 2 — reporting-service unhealthy";        ok=0; }
   wait_http "settlement-service"      "http://localhost:${SETTLE_MGMT}/actuator/health" 180 || { fail "Step 2 — settlement-service unhealthy";       ok=0; }
 
-  # booking-service has no k8s manifests yet (deferred to the backlog per the
-  # Roadmap in CLAUDE.md) -- only wait for it, and only run steps 12-13 later,
-  # in compose mode.
-  if [[ "${TARGET}" == "compose" ]]; then
-    wait_http "booking-service" "http://localhost:${BOOKING_MGMT}/actuator/health" 180 || { fail "Step 2 — booking-service unhealthy"; ok=0; }
-  fi
+  wait_http "booking-service" "http://localhost:${BOOKING_MGMT}/actuator/health" 180 || { fail "Step 2 — booking-service unhealthy"; ok=0; }
 
   [[ $ok -eq 1 ]] && pass "Step 2 — All services healthy"
 }
@@ -256,20 +253,15 @@ seed_cardholder_contact() {
 
 # kind mode: the mock already runs in-cluster (k8s/infra/auth-mock.yaml,
 # applied once by scripts/k8s-up.sh and stable for the cluster's whole
-# lifetime -- see that file for the full story). Unlike compose mode, a fresh
-# keypair is NOT generated per invocation here: api-gateway's JwtDecoder
-# caches whatever JWKS it fetches, so a keypair that changed on every e2e run
-# would fail signature validation on every run after the first against an
-# already-warm gateway pod (confirmed directly via Spring Security DEBUG
-# logs: BadJWSException: Invalid signature). This just fetches the
-# already-generated private key out of that pod so make_jwt can sign locally
-# with openssl exactly as in compose mode, after verifying JWKS is reachable
-# from *inside* the cluster -- the same path api-gateway uses, not just that
-# the mock answers on localhost.
+# lifetime). It is scripts/dev-auth-mock.py, which keeps its signing key in
+# memory, so there is no key to copy out: step 3 gets each token the way the
+# staff UI does, POST /dev/login with the role's demo password from .env
+# (the same DEMO_*_PASSWORD values scripts/k8s-secrets.sh put in the cluster).
+# api-gateway caches the JWKS it fetches, and the key lives as long as the pod,
+# so repeat e2e runs against a warm cluster keep validating.
+# This only checks JWKS is reachable from *inside* the cluster -- the same path
+# api-gateway and booking-service use, not just that the mock answers on localhost.
 setup_auth_mock_kind() {
-  local key_dir
-  key_dir=$(mktemp -d)
-
   kubectl wait --for=condition=ready pod -l app=auth-mock -n "${K8S_NAMESPACE}" --timeout=120s >/dev/null
 
   kubectl delete pod/auth-mock-check -n "${K8S_NAMESPACE}" --now >/dev/null 2>&1 || true
@@ -287,12 +279,32 @@ setup_auth_mock_kind() {
     fail "Auth mock JWKS not reachable from inside the cluster"
     return 1
   fi
+  info "Auth mock JWKS reachable (in-cluster)"
+}
 
-  kubectl exec -n "${K8S_NAMESPACE}" deploy/auth-mock -- cat /data/private.pem > "${key_dir}/private.pem"
-
-  E2E_KEY_DIR="${key_dir}"
-  export E2E_KEY_DIR
-  info "Auth mock JWKS reachable (in-cluster, stable keypair)"
+# kind mode: a token from the standing mock's /dev/login. Fails loudly when the
+# password is missing from .env or the mock rejects it.
+dev_login() {
+  local role=$1 password_var=$2 merchant_id=${3:-}
+  local password=${!password_var:-}
+  if [[ -z "$password" ]]; then
+    echo "e2e: ${password_var} is not set (put it in .env; scripts/k8s-secrets.sh needs the same value)" >&2
+    return 1
+  fi
+  python3 - "$role" "$password" "$merchant_id" "http://localhost:${AUTH_MOCK_PORT}/dev/login" <<'PYEOF'
+import json, sys, urllib.request, urllib.error
+role, password, merchant_id, url = sys.argv[1:5]
+body = {"role": role, "password": password}
+if merchant_id:
+    body["merchantId"] = merchant_id
+req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+try:
+    with urllib.request.urlopen(req, timeout=10) as r:
+        print(json.load(r)["token"])
+except urllib.error.HTTPError as e:
+    sys.stderr.write(f"dev login for {role} failed: HTTP {e.code}\n")
+    sys.exit(1)
+PYEOF
 }
 
 setup_auth_mock() {
@@ -466,10 +478,17 @@ PYEOF
 
 step3_obtain_jwt() {
   info "Step 3 — Obtaining JWT from auth-service mock"
-  MERCHANT_JWT=$(make_jwt "merchant-e2e-001" "ROLE_MERCHANT" "merchant-e2e-001")
-  ADMIN_JWT=$(make_jwt "admin-e2e-001" "ROLE_ADMIN" "")
-  FRONT_DESK_JWT=$(make_jwt "staff-e2e-001" "ROLE_FRONT_DESK" "")
-  HOUSEKEEPING_JWT=$(make_jwt "housekeeping-e2e-001" "ROLE_HOUSEKEEPING" "")
+  if [[ "${TARGET}" == "kind" ]]; then
+    MERCHANT_JWT=$(dev_login MERCHANT DEMO_MERCHANT_PASSWORD "merchant-e2e-001") || MERCHANT_JWT=""
+    ADMIN_JWT=$(dev_login ADMIN DEMO_ADMIN_PASSWORD) || ADMIN_JWT=""
+    FRONT_DESK_JWT=$(dev_login FRONT_DESK DEMO_FRONT_DESK_PASSWORD) || FRONT_DESK_JWT=""
+    HOUSEKEEPING_JWT=$(dev_login HOUSEKEEPING DEMO_HOUSEKEEPING_PASSWORD) || HOUSEKEEPING_JWT=""
+  else
+    MERCHANT_JWT=$(make_jwt "merchant-e2e-001" "ROLE_MERCHANT" "merchant-e2e-001")
+    ADMIN_JWT=$(make_jwt "admin-e2e-001" "ROLE_ADMIN" "")
+    FRONT_DESK_JWT=$(make_jwt "staff-e2e-001" "ROLE_FRONT_DESK" "")
+    HOUSEKEEPING_JWT=$(make_jwt "housekeeping-e2e-001" "ROLE_HOUSEKEEPING" "")
+  fi
 
   if [[ -z "$MERCHANT_JWT" || -z "$ADMIN_JWT" || -z "$FRONT_DESK_JWT" || -z "$HOUSEKEEPING_JWT" ]]; then
     fail "Step 3 — JWT generation failed"
@@ -882,11 +901,6 @@ step11_fraud_and_notification_records() {
 # (FR-017/FR-020), carrying the full guest record and a balance due that
 # already equals the room's cost for the stay (FR-021). No polling.
 step12_booking_confirmed() {
-  if [[ "${TARGET}" == "kind" ]]; then
-    skip "Step 12 — booking-service has no k8s manifests yet (deferred to the backlog); compose-only for this layer"
-    return 0
-  fi
-
   info "Step 12 — Staff books a room with no card; it's confirmed immediately"
 
   local check_in="2030-01-10" check_out="2030-01-12"
@@ -950,11 +964,6 @@ step12_booking_confirmed() {
 # booking or free the room; it only leaves the guest checked in, balance
 # unchanged, able to retry (FR-011).
 step13_checkout_declined() {
-  if [[ "${TARGET}" == "kind" ]]; then
-    skip "Step 13 — booking-service has no k8s manifests yet (deferred to the backlog); compose-only for this layer"
-    return 0
-  fi
-
   info "Step 13 — A declined checkout leaves the guest CHECKED_IN with the same balance"
 
   local check_in="2030-02-10" check_out="2030-02-12"
@@ -1109,11 +1118,6 @@ print('')
 }
 
 step14_room_board_lifecycle() {
-  if [[ "${TARGET}" == "kind" ]]; then
-    skip "Step 14 — booking-service has no k8s manifests yet (deferred to the backlog); compose-only for this layer"
-    return 0
-  fi
-
   info "Step 14 — Room board lifecycle: check-in -> board -> check-out -> housekeeping clean"
 
   local check_in="2030-03-10" check_out="2030-03-12"
@@ -1300,11 +1304,6 @@ sys.exit(0 if e.get('status') == 'VACANT_CLEAN' and e.get('guestName') is None e
 # in -> add a room-service charge -> check out with a card covering room cost
 # + charge -> CHECKED_OUT, room DIRTY.
 step15_checkout_with_charge() {
-  if [[ "${TARGET}" == "kind" ]]; then
-    skip "Step 15 — booking-service has no k8s manifests yet (deferred to the backlog); compose-only for this layer"
-    return 0
-  fi
-
   info "Step 15 — Full stay: book -> check in -> add charge -> checkout for room cost + charge"
 
   local check_in="2030-04-10" check_out="2030-04-12"
@@ -1527,8 +1526,12 @@ sys.exit(0 if d['guestCount'] >= 1 else 1)
 
 # ── Cleanup ───────────────────────────────────────────────────────────────────
 cleanup() {
-  info "Cleaning up auth-service mock container"
-  docker rm -f "${AUTH_CONTAINER}" 2>/dev/null || true
+  # kind mode never created that container (the mock runs in the cluster), so it must not remove a
+  # docker-compose auth-service that happens to be running on the same machine.
+  if [[ "${TARGET}" != "kind" ]]; then
+    info "Cleaning up auth-service mock container"
+    docker rm -f "${AUTH_CONTAINER}" 2>/dev/null || true
+  fi
   [[ -n "${E2E_KEY_DIR:-}" ]] && rm -rf "${E2E_KEY_DIR}"
   # Root-cause fix (layer 2c): only restore what this script itself preempted --
   # if docker-compose.yml's standing auth-mock service was already running
@@ -1553,11 +1556,6 @@ trap cleanup EXIT
 # Check-in is today (UTC, matching booking-service's LocalDate.now() in its container),
 # so the booking shows as arriving on the board.
 step16_online_booking_and_staff_guard() {
-  if [[ "${TARGET}" == "kind" ]]; then
-    skip "Step 16 — booking-service has no k8s manifests yet (deferred to the backlog); compose-only for this layer"
-    return 0
-  fi
-
   info "Step 16 — Guest books with no token; board shows ONLINE; staff route without token is 401"
 
   local check_in check_out resp http_code body room_id
@@ -1687,11 +1685,6 @@ sys.exit(0 if e.get('arrivingBookingSource') == 'ONLINE' else 1)
 # stopped: no token, a role header with no token, or a token signed by some other key is 401; a valid
 # token with the wrong role is 403 (and a role header cannot upgrade it); the right role gets through.
 step17_booking_service_verifies_jwt() {
-  if [[ "${TARGET}" == "kind" ]]; then
-    skip "Step 17 — booking-service has no k8s manifests yet; compose-only"
-    return 0
-  fi
-
   local base="http://localhost:8093" http_code forged_dir forged_jwt
   forged_dir=$(mktemp -d)
   openssl genrsa -out "${forged_dir}/private.pem" 2048 >/dev/null 2>&1
