@@ -43,6 +43,12 @@ spec:
           env:
             - name: JAVA_TOOL_OPTIONS
               value: "-Xmx256m -XX:MaxMetaspaceSize=128m"
+            # No SMTP server runs in the cluster (compose has Mailpit; k8s has none) and email
+            # is log-only here. Without this, Spring's MailHealthIndicator tries localhost:1025
+            # and reports the whole /actuator/health as DOWN (503), which fails the e2e health
+            # wait even though readiness is UP.
+            - name: MANAGEMENT_HEALTH_MAIL_ENABLED
+              value: "false"
           envFrom:
             - secretRef:
                 name: notification-service-secrets
