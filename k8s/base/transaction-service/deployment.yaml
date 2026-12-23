@@ -19,6 +19,12 @@ spec:
         prometheus.io/path: "/actuator/prometheus"
         prometheus.io/port: "8081"
     spec:
+      # Pod-level so it applies to the mounted Secret volume: Kubernetes makes
+      # the files group-owned by this gid. The Mastercard .p12 is mode 0440
+      # (below), so without fsGroup it is root-only and the non-root appuser
+      # (uid 101) gets "Permission denied" reading it on GKE.
+      securityContext:
+        fsGroup: 101
       initContainers:
         - name: wait-for-cockroachdb
           image: busybox:1.36
@@ -202,4 +208,4 @@ spec:
           secret:
             secretName: mastercard-secrets
             optional: true
-            defaultMode: 0400
+            defaultMode: 0440
